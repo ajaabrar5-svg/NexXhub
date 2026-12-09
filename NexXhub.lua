@@ -155,7 +155,7 @@ local HUB_SUB = "SURVIVOR • ESP • UTILITY"
 local HUB_VERSION = "v88888888888"
 
 -- NexXhub winged blue-silver identity asset supplied by the user.
-local NEXXHUB_ASSET = "rbxassetid://80369014097246" -- FILL: ganti dengan rbxassetid logo NexXhub kamu (ini masih artwork lama)
+local NEXXHUB_ASSET = "" -- FILL (opsional): isi rbxassetid logo NexXhub kamu; kosong = pakai logo teks NexXhub
 local LOGO_ASSETS = {
     NEXXHUB_ASSET,
 }
@@ -549,6 +549,10 @@ local logoTargets = {}
 local function registerLogo(img, fallback)
     table.insert(logoTargets, {img = img, fallback = fallback})
     img.Image = LOGO_ASSETS[1]
+    if LOGO_ASSETS[1] == "" then
+        fallback.Visible = true
+        return
+    end
 
     task.spawn(function()
         for _ = 1, 120 do
@@ -618,6 +622,7 @@ local function prepareLocalLogo()
 end
 
 local function startLogoResolver(parentGui)
+    if LOGO_ASSETS[1] == "" then return end
     task.spawn(function()
         local localAsset = prepareLocalLogo()
         if localAsset then
@@ -783,13 +788,14 @@ local openStroke = outline(openButton, 1.5, 0.35)
 local openFallback = create("TextLabel", {
     Size = UDim2.fromScale(1, 1),
     BackgroundTransparency = 1,
-    Text = "",
+    Text = "N",
     TextColor3 = C.text,
-    TextSize = 20,
-    Font = Enum.Font.GothamBold,
-    Visible = false,
+    TextSize = 26,
+    Font = Enum.Font.GothamBlack,
+    Visible = true,
     ZIndex = 21,
 }, openButton)
+onAccent(function() openFallback.TextColor3 = accent end)
 local openImage = create("ImageLabel", {
     Name = "FloatingLogoImage",
     Size = UDim2.fromScale(1, 1),
@@ -831,13 +837,14 @@ local statusLogoFallback = create("TextLabel", {
     Size = UDim2.fromOffset(19, 19),
     BackgroundColor3 = Color3.fromRGB(38, 38, 38),
     BackgroundTransparency = 0.08,
-    Text = "T",
+    Text = "N",
     TextColor3 = Color3.fromRGB(255, 255, 255),
     TextSize = 14,
-    Font = Enum.Font.GothamBold,
+    Font = Enum.Font.GothamBlack,
     ZIndex = 17,
 }, statusPill)
 round(statusLogoFallback, 12)
+onAccent(function() statusLogoFallback.TextColor3 = accent end)
 
 local statusLogo = create("ImageLabel", {
     Name = "NexXhubStatusLogo",
@@ -960,6 +967,20 @@ local bgImage = create("ImageLabel", {
     ZIndex = 0,
 }, main)
 round(bgImage, 14)
+local bgWatermark = create("TextLabel", {
+    Name = "NexXhubWatermark",
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.fromScale(0.6, 0.5),
+    Size = UDim2.fromScale(0.82, 0.42),
+    BackgroundTransparency = 1,
+    Text = "NEXXHUB",
+    Font = Enum.Font.GothamBlack,
+    TextScaled = true,
+    TextTransparency = 0.94,
+    TextColor3 = accent,
+    ZIndex = 0,
+}, main)
+onAccent(function() bgWatermark.TextColor3 = accent end)
 local customBackgroundApplied = false
 
 -- Shared background state lets the gallery (declared earlier) and the real
@@ -1024,6 +1045,36 @@ local bannerImage = create("ImageLabel", {
     BorderSizePixel = 0,
 }, brandCard)
 round(bannerImage, 10)
+local brandWordmark = create("TextLabel", {
+    Name = "NexXhubWordmark",
+    Position = UDim2.fromOffset(0, 6),
+    Size = UDim2.new(1, 0, 0, 38),
+    BackgroundTransparency = 1,
+    Text = "NexXhub",
+    Font = Enum.Font.GothamBlack,
+    TextSize = 30,
+    TextColor3 = Color3.fromRGB(255, 255, 255),
+    ZIndex = 3,
+}, brandCard)
+local brandWordGrad = Instance.new("UIGradient")
+brandWordGrad.Parent = brandWordmark
+local brandSub = create("TextLabel", {
+    Name = "NexXhubTagline",
+    Position = UDim2.fromOffset(0, 43),
+    Size = UDim2.new(1, 0, 0, 14),
+    BackgroundTransparency = 1,
+    Text = HUB_SUB,
+    Font = Enum.Font.GothamMedium,
+    TextSize = 9,
+    TextColor3 = C.muted,
+    ZIndex = 3,
+}, brandCard)
+onAccent(function()
+    brandWordGrad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, accent),
+        ColorSequenceKeypoint.new(1, C.text),
+    })
+end)
 
 NexXhubBackgroundSync = {
     Main = bgImage,
@@ -3259,7 +3310,7 @@ C.Text, C.TextDim, C.TextSub = C.text, C.muted, Color3.fromRGB(115, 115, 125)
 C.Active, C.ActiveTxt, C.Overlay, C.IconOff = Color3.fromRGB(255, 255, 255), Color3.fromRGB(0, 0, 0), C.bg, C.off
 
 local VERSION = "v9 (new UI)"
-local LOGO_ID = "rbxassetid://134541569123256"
+local LOGO_ID = ""
 local EYE_ICON_ID = "rbxassetid://13321848320"
 local RADIUS = 2
 
@@ -5141,7 +5192,7 @@ NexXhubState.MakeFloat = function(name, label, pos, onTap, round, customSize, hu
         hubBg.BackgroundTransparency = 1
         hubBg.ScaleType = Enum.ScaleType.Crop
         hubBg.ZIndex = 151
-        hubBg.Image = (sync and sync.BannerOriginal) or "rbxassetid://80369014097246"
+        hubBg.Image = (sync and sync.BannerOriginal) or ""
         corner(hubBg, 999)
         -- Texture asli hasil resolve Decal bisa belum siap saat tombol dibuat -> tunggu lalu pasang.
         if not (sync and sync.BannerOriginal) then
@@ -12644,7 +12695,7 @@ xpcall(function()
     end
 
     local SM = { Hum = {}, Conns = {}, Core = {}, HudConns = {}, Gen = 0 }
-    local LOGO = UI.logoAsset or "rbxassetid://134541569123256"
+    local LOGO = "rbxasset://textures/ui/GuiImagePlaceholder.png"
 
     local function escapePat(str) return (string.gsub(str, "[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")) end
 
@@ -15262,7 +15313,7 @@ xpcall(function()
         wheelArtwork.Position = UDim2.fromScale(0, 0)
         wheelArtwork.BackgroundTransparency = 1
         wheelArtwork.BorderSizePixel = 0
-        wheelArtwork.Image = "rbxassetid://80369014097246"
+        wheelArtwork.Image = ""
         wheelArtwork.ImageTransparency = 0.18
         wheelArtwork.ImageColor3 = Color3.fromRGB(225, 238, 255)
         wheelArtwork.ScaleType = Enum.ScaleType.Crop
@@ -15498,7 +15549,7 @@ xpcall(function()
         wheelButtonArtwork.Name = "NexXhubMenuButtonArtwork"
         wheelButtonArtwork.Size = UDim2.fromScale(1, 1)
         wheelButtonArtwork.BackgroundTransparency = 1
-        wheelButtonArtwork.Image = "rbxassetid://80369014097246"
+        wheelButtonArtwork.Image = ""
         wheelButtonArtwork.ImageTransparency = 0.12
         wheelButtonArtwork.ScaleType = Enum.ScaleType.Crop
         wheelButtonArtwork.ZIndex = floatingButton.ZIndex + 1
@@ -20585,7 +20636,7 @@ xpcall(function()
             background.BackgroundTransparency = 0
             background.BorderSizePixel = 0
             background.ClipsDescendants = true
-            background.Image = "rbxassetid://134541569123256"
+            background.Image = ""
             background.ImageColor3 = Color3.fromRGB(190, 190, 190)
             background.ImageTransparency = 0.12
             background.ScaleType = Enum.ScaleType.Crop
