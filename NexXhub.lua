@@ -92,6 +92,55 @@ pcall(function()
     end
     _G.NexxConns = {}
 end)
+
+-- NexXhub fix: status survivor (hooked/carried/downed) + recovery setelah unhook
+NexXhubState.IsLocked = function()
+    local c = LocalPlayer.Character
+    if not c then return true end
+    local st = c:GetAttribute("State")
+    return c:GetAttribute("IsHooked") == true or c:GetAttribute("IsCarried") == true
+        or c:GetAttribute("Knocked") == true or st == "Downed" or st == "Dead"
+        or LocalPlayer:GetAttribute("IsHooked") == true or LocalPlayer:GetAttribute("IsCarried") == true
+end
+NexXhubState.Recover = function()
+    local c = LocalPlayer.Character
+    if not c then return end
+    local hum = c:FindFirstChildOfClass("Humanoid")
+    local hrp = c:FindFirstChild("HumanoidRootPart")
+    pcall(function() if c:GetAttribute("Crouching") == true then c:SetAttribute("Crouching", false) end end)
+    pcall(function()
+        if hum then
+            hum.AutoRotate = true
+            if hum.PlatformStand then hum.PlatformStand = false end
+            for _, t in ipairs(hum:GetPlayingAnimationTracks()) do
+                local id = tostring(t.Animation and t.Animation.AnimationId or "")
+                if string.find(id, "92960319113695", 1, true) then t:Stop() end
+            end
+        end
+        if hrp and hrp.Anchored then hrp.Anchored = false end
+    end)
+    pcall(function()
+        local r = ReplicatedStorage:FindFirstChild("Remotes")
+        local m = r and r:FindFirstChild("Mechanics")
+        local ca = m and m:FindFirstChild("ChangeAttribute")
+        if ca then ca:FireServer("Crouchingserver", false) end
+    end)
+end
+do
+    local function watch(c)
+        if not c then return end
+        for _, a in ipairs({ "IsHooked", "IsCarried", "Knocked" }) do
+            table.insert(_G.NexxConns, c:GetAttributeChangedSignal(a):Connect(function()
+                if c:GetAttribute(a) ~= true and not NexXhubState.IsLocked() then
+                    task.delay(0.15, NexXhubState.Recover)
+                    task.delay(1.0, NexXhubState.Recover)
+                end
+            end))
+        end
+    end
+    watch(LocalPlayer.Character)
+    table.insert(_G.NexxConns, LocalPlayer.CharacterAdded:Connect(watch))
+end
 pcall(function()
     for _, plr in ipairs(game:GetService("Players"):GetPlayers()) do
         local ch = plr.Character
@@ -2480,7 +2529,7 @@ end
 
 local ACCENTS = {
     {"NexXhub Crimson", Color3.fromRGB(255, 59, 82)},
-    {"NexXhub Mint",   Color3.fromRGB(0, 224, 150)},
+    {"NexXhub Rose",   Color3.fromRGB(255, 110, 130)},
     {"NexXhub Blue",   Color3.fromRGB(70, 174, 255)},
     {"NexXhub Pink",   Color3.fromRGB(255, 65, 190)},
     {"NexXhub Purple", Color3.fromRGB(170, 91, 255)},
@@ -6607,7 +6656,7 @@ function HanxAutoParry:UpdateRing()
         end
     end
 
-    local ringColor = ringInRange and Color3.fromRGB(255, 0, 0) or Color3.fromRGB(0, 255, 0)
+    local ringColor = ringInRange and Color3.fromRGB(255, 0, 0) or Color3.fromRGB(255, 120, 135)
     self.RangeColor = ringColor
 
     if #self.State.RingSegments ~= RING_SEGMENTS
@@ -7359,11 +7408,11 @@ State.KillerCD = (function()
 	}
 	local THEME = {
 		Veil = Color3.fromRGB(0,150,255), Abysswalker = Color3.fromRGB(168,85,247), Butcher = Color3.fromRGB(239,68,68),
-		Cure = Color3.fromRGB(34,197,94), Masked = Color3.fromRGB(244,63,94), Slasher = Color3.fromRGB(249,115,22),
+		Cure = Color3.fromRGB(255,120,140), Masked = Color3.fromRGB(244,63,94), Slasher = Color3.fromRGB(249,115,22),
 		Stalker = Color3.fromRGB(148,163,184), Hidden = Color3.fromRGB(99,102,241), Killer = Color3.fromRGB(217,119,6),
 	}
 	local M1_ICON = "rbxassetid://123571635310131"
-	local RED, GREEN, AMBER = Color3.fromRGB(244,63,94), Color3.fromRGB(52,230,150), Color3.fromRGB(251,191,36)
+	local RED, GREEN, AMBER = Color3.fromRGB(244,63,94), Color3.fromRGB(255,140,155), Color3.fromRGB(251,191,36)
 
 	local H = {
 		Gui = nil, Frame = nil, Rows = {}, Conns = {}, UIConns = {}, RemoteConns = {},
@@ -9915,7 +9964,7 @@ xpcall(function()
         if v then
             setConn("Nexx_FlowstateAnim", RunService.Heartbeat:Connect(function()
                 local ch = LocalPlayer.Character
-                if ch and not NexXhub_IsKiller(LocalPlayer) and ch:GetAttribute("Flowstate") ~= true then ch:SetAttribute("Flowstate", true) end
+                if ch and not NexXhub_IsKiller(LocalPlayer) and not NexXhubState.IsLocked() and ch:GetAttribute("Flowstate") ~= true then ch:SetAttribute("Flowstate", true) end
             end))
         else
             disconnect("Nexx_FlowstateAnim")
@@ -10049,11 +10098,21 @@ xpcall(function()
         if point and ev then pcall(function() ev:FireServer(point, false) end) end
     end
 
-    local autoThread, autoPoint, lastFire = nil, nil, 0
+    local autoThread, autoPoint, lastFire, lastTp, wasLocked = nil, nil, 0, 0, false
     local function stopAutoGen()
         if autoThread then pcall(task.cancel, autoThread); autoThread = nil end
         if autoPoint then stopRepair(autoPoint) end
         autoPoint = nil
+    end
+    -- teleport aman: nggak jalan saat hooked/carried/downed, ada cooldown biar nggak loop tp
+    local function safeTp(me, pos)
+        if NexXhubState.IsLocked() then return false end
+        local now = tick()
+        if now - lastTp < 1.5 then return false end
+        lastTp = now
+        pcall(function() me.AssemblyLinearVelocity = Vector3.zero end)
+        pcall(function() me.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0)) end)
+        return true
     end
     local function startAutoGen()
         stopAutoGen()
@@ -10064,20 +10123,31 @@ xpcall(function()
                 local hum = c and c:FindFirstChildOfClass("Humanoid")
                 if not me or not hum or hum.Health <= 0 then task.wait(0.3); continue end
 
-                if nearestKillerDist() <= SV.EscapeDist then
+                -- hooked / carried / downed: lepas generator & biarkan game yang pegang karakter
+                if NexXhubState.IsLocked() then
+                    if autoPoint then stopRepair(autoPoint); autoPoint = nil end
+                    wasLocked = true
+                    task.wait(0.3); continue
+                end
+                if wasLocked then
+                    wasLocked = false
+                    pcall(NexXhubState.Recover)
+                    task.wait(1.2) -- jeda setelah unhook
+                    continue
+                end
 
+                if nearestKillerDist() <= SV.EscapeDist then
                     if autoPoint then stopRepair(autoPoint); autoPoint = nil end
                     local sp = safePoint()
-                    if sp then
+                    if sp and safeTp(me, sp.Position) then
                         autoPoint = sp
-                        pcall(function() me.CFrame = CFrame.new(sp.Position + Vector3.new(0, 3, 0)) end)
                         task.wait(0.2)
                     end
                     task.wait(0.2)
                     continue
                 end
 
-                if autoPoint and autoPoint.Parent then
+                if autoPoint and autoPoint.Parent and (me.Position - autoPoint.Position).Magnitude <= 14 then
                     local now = tick()
                     if now - lastFire >= 0.5 then
                         local ev = remote("Remotes", "Generator", "RepairEvent")
@@ -10086,15 +10156,15 @@ xpcall(function()
                         lastFire = now
                     end
                 else
+                    if autoPoint then stopRepair(autoPoint) end
                     autoPoint = nil
                     local pt = pointInReach()
                     if pt then
                         autoPoint = pt
                     else
                         local sp = safePoint()
-                        if sp then
+                        if sp and safeTp(me, sp.Position) then
                             autoPoint = sp
-                            pcall(function() me.CFrame = CFrame.new(sp.Position + Vector3.new(0, 3, 0)) end)
                             task.wait(0.2)
                         end
                     end
@@ -10132,9 +10202,9 @@ xpcall(function()
             end
         end
         if not best then return false end
+        if not safeTp(me, best.Position) then return false end
         if autoPoint then stopRepair(autoPoint) end
         autoPoint = best
-        pcall(function() me.CFrame = CFrame.new(best.Position + Vector3.new(0, 3, 0)) end)
         return true
     end
 
@@ -10157,7 +10227,7 @@ xpcall(function()
     local function triggerCrouch()
         task.spawn(function()
             local c = LocalPlayer.Character
-            if not c then return end
+            if not c or NexXhubState.IsLocked() then return end
             local hum = c:FindFirstChildOfClass("Humanoid")
             local changeAttr = remote("Remotes", "Mechanics", "ChangeAttribute")
             local function pressCrouchBtn()
@@ -10176,7 +10246,7 @@ xpcall(function()
             if hum then pcall(function() hum:ChangeState(Enum.HumanoidStateType.Landed) end) end
             pressCrouchBtn()
             local t0 = tick()
-            while tick() - t0 < 1.2 do
+            while tick() - t0 < 1.2 and not NexXhubState.IsLocked() do
                 if changeAttr then pcall(function() changeAttr:FireServer("Crouchingserver", true) end) end
                 task.wait(0.1)
             end
@@ -10641,7 +10711,7 @@ xpcall(function()
     end
 
     local function sidestep(dir, origin, minDot)
-        if DS.Dodging then return end
+        if DS.Dodging or NexXhubState.IsLocked() then return end
         local char = LocalPlayer.Character
         local root = char and char:FindFirstChild("HumanoidRootPart")
         if not root or not dir or not origin or dir.Magnitude < 0.01 then return end
@@ -10654,9 +10724,11 @@ xpcall(function()
         if side.Magnitude < 0.1 then side = root.CFrame.RightVector end
         side = side.Unit
         local sign = (toPlayer:Dot(side) >= 0) and 1 or -1
-        root.CFrame = root.CFrame + side * (8 * sign)
+        local offset = side * (8 * sign)
+        root.CFrame = root.CFrame + offset
         task.wait(1)
-        if root and root.Parent then root.CFrame = original end
+        -- balik relatif (bukan snap ke posisi lama) dan jangan geser kalau lagi hooked/carried
+        if root and root.Parent and not NexXhubState.IsLocked() then root.CFrame = root.CFrame - offset end
         DS.Dodging = false
     end
 
@@ -11825,11 +11897,24 @@ xpcall(function()
     local WindowObjects = {}
     local Workspace = workspace
 
+    local function PalletGone(obj)
+        if not obj or not obj.Parent then return true end
+        if obj:GetAttribute("Destroyed") == true or obj:GetAttribute("Broken") == true then return true end
+        return obj:FindFirstChildWhichIsA("BasePart", true) == nil
+    end
+
     local function CacheObject(obj)
         if not obj then return end
         local ln = string.lower(obj.Name)
         if string.find(ln, "scp", 1, true) then CachedSCP[obj] = true end
-        if obj.Name == "Pallet" or obj.Name == "Palletwrong" then CachedPallet[obj] = true end
+        if (obj.Name == "Palletwrong" or obj.Name == "Pallet") and obj:IsA("Model") then
+            local p = obj.Parent
+            while p and p ~= Workspace do
+                if p:IsA("Model") and (p.Name == "Palletwrong" or p.Name == "Pallet") then return end
+                p = p.Parent
+            end
+            CachedPallet[obj] = true
+        end
     end
 
     local function RemoveESP(obj)
@@ -11847,6 +11932,7 @@ xpcall(function()
         end
         local h = UI.newBoxHL()
         h.Name = "__NexXhubObjectESP__"
+        h.Adornee = obj
         h.FillColor = color
         h.OutlineColor = color
         h.FillTransparency = _G.NexXhubESPTransparency or 0.7
@@ -11969,7 +12055,7 @@ xpcall(function()
     local elapsed, lastScan = 0, 0
     setConn("NexXhub_ObjectESP", RunService.Heartbeat:Connect(function(dt)
         elapsed = elapsed + dt
-        if elapsed < 1.0 then return end -- Lightweight cadence: cached ESP render/update every 1s; object types remain unchanged
+        if elapsed < 0.5 then return end -- Lightweight cadence: cached ESP render/update every 1s; object types remain unchanged
         elapsed = 0
         local anyEnabled = OESP.Pallet or OESP.Vault or OESP.SCP
         if not anyEnabled then return end
@@ -11982,7 +12068,12 @@ xpcall(function()
         if not root then return end
         if OESP.Pallet then
             for obj in pairs(CachedPallet) do
-                if obj and obj.Parent then
+                if not obj.Parent then
+                    CachedPallet[obj] = nil
+                    RemoveESP(obj)
+                elseif PalletGone(obj) then
+                    RemoveESP(obj)
+                else
                     local pos = GetObjectPosition(obj)
                     if pos and (pos - root.Position).Magnitude <= OESP.Distance then
                         CreateESP(obj, COLORS.Pallet)
@@ -14099,7 +14190,7 @@ xpcall(function()
                         lastDetected = detected or "Unknown"
                         nameLabel.Text = detected or "Unknown"
                         statusLabel.Text = "Status: In-Game"
-                        statusLabel.TextColor3 = Color3.fromRGB(120, 255, 120)
+                        statusLabel.TextColor3 = Color3.fromRGB(255, 120, 130)
                     else
                         nameLabel.Text = "Waiting..."
                         statusLabel.Text = "Status: Lobby"
@@ -17688,9 +17779,9 @@ local Stage4IntegrationOK, Stage4IntegrationError = xpcall(function()
                 SpearBtnData.Button.MouseButton1Click:Connect(function()
                     SpearBtnData.Active = not SpearBtnData.Active
                     if SpearBtnData.Active then
-                        SpearBtnData.Button.BackgroundColor3 = Color3.fromRGB(10, 40, 10)
-                        SpearBtnData.Button.TextColor3 = Color3.fromRGB(80, 255, 120)
-                        spearStk.Color = Color3.fromRGB(80, 255, 120)
+                        SpearBtnData.Button.BackgroundColor3 = Color3.fromRGB(40, 10, 14)
+                        SpearBtnData.Button.TextColor3 = Color3.fromRGB(255, 80, 100)
+                        spearStk.Color = Color3.fromRGB(255, 80, 100)
                         VD_Notify("Spear Aimbot", "Spear Aimbot AKTIF!", 3)
                     else
                         SpearBtnData.Button.BackgroundColor3 = Color3.fromRGB(30, 10, 10)
@@ -18631,7 +18722,7 @@ end)()
             fovInner.Parent = fovCircle
             Instance.new("UICorner", fovInner).CornerRadius = UDim.new(1, 0)
             local fovInnerStroke = Instance.new("UIStroke")
-            fovInnerStroke.Color = Color3.fromRGB(0, 255, 0)
+            fovInnerStroke.Color = Color3.fromRGB(255, 60, 80)
             fovInnerStroke.Thickness = 2.5
             fovInnerStroke.Transparency = 0
             fovInnerStroke.Parent = fovInner
@@ -19505,9 +19596,9 @@ State.SpearObj = (function()
 		label.Parent = cell
 		return label
 	end
-	local trackerLocked = makeTrackerStatus("Status", 0, 0.34, Color3.fromRGB(20, 43, 37), Color3.fromRGB(105, 224, 173), "LOCKED")
+	local trackerLocked = makeTrackerStatus("Status", 0, 0.34, Color3.fromRGB(43, 20, 24), Color3.fromRGB(255, 125, 140), "LOCKED")
 	local trackerDistance = makeTrackerStatus("Distance", 0.34, 0.34, Color3.fromRGB(23, 40, 62), Color3.fromRGB(140, 197, 244), "-- STUDS")
-	local trackerHealth = makeTrackerStatus("Health", 0.68, 0.32, Color3.fromRGB(20, 43, 37), Color3.fromRGB(105, 224, 173), "--% HP")
+	local trackerHealth = makeTrackerStatus("Health", 0.68, 0.32, Color3.fromRGB(43, 20, 24), Color3.fromRGB(255, 125, 140), "--% HP")
 
 	local lastAvatarUserId = nil
 	local function updateTrackerAvatar(targetPlayer)
@@ -19623,7 +19714,7 @@ State.SpearObj = (function()
 			trackerDistance.Text = string.format("%d STUDS", math.floor(distance + 0.5))
 			trackerHealth.Text = string.format("%d%% HP", healthPercent)
 			if pingMs <= 60 then
-				trackerPing.TextColor3 = Color3.fromRGB(105, 217, 176)
+				trackerPing.TextColor3 = Color3.fromRGB(255, 130, 145)
 			elseif pingMs <= 200 then
 				trackerPing.TextColor3 = Color3.fromRGB(229, 198, 108)
 			else
