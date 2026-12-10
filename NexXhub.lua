@@ -2420,6 +2420,7 @@ end)
 Minimize.MouseButton1Click:Connect(minimizeToFloat)
 
 local function destroyUI()
+    pcall(function() if UI.flushAutoSave then UI.flushAutoSave() end end) -- simpan dulu sebelum semua fitur dimatikan
     pcall(function() if UI.disableAll then UI.disableAll() end end)
     disconnectList(pageConns)
     disconnectList(uiConns)
@@ -5036,8 +5037,10 @@ do
     local SC_LEAD = 0.012     -- detik, latensi input di luar 1 frame. Klik kecepatan: naikkan jika kena terlalu awal, turunkan jika telat
     local SC_KS_RANGE = 70    -- studs: killer sedekat ini = "KS" -> paksa Legit
     local SC_WINDOW = {
-        gen  = { center = 113, half = 7 },  -- relatif ke Goal.Rotation
-        trap = { center = 109, half = 7 },  -- relatif ke TrapPerfect/TrapGoal.Rotation
+        -- center/half = zona perfect (relatif ke Goal / TrapPerfect.Rotation). late = derajat setelah aim yang masih dihitung kena
+        -- (kalau frame kelewat). Klik di luar zona sama gagalnya dengan tidak klik, jadi toleransi telat tidak merugikan.
+        gen  = { center = 113, half = 7, late = 28 },
+        trap = { center = 109, half = 7, late = 14 },
     }
 
     local SC = { Enabled = false, Mode = "Legit", AutoLegit = false }
@@ -5162,6 +5165,56 @@ do
     end
 
     -- ===== ENGINE =====
+    -- BEGIN_DECIDE
+    -- Keputusan klik (murni matematika, tanpa Instance). Return true = klik sekarang.
+    -- Akar meledak sebelumnya: di 1-2 frame pertama Goal/Line masih nilai skill check lama atau line loncat ke sudut awal,
+    -- jadi prediksi menembak saat jarum masih jauh dari zona. Sekarang baru "armed" setelah riwayat sudut stabil.
+    local function SC_Decide(st, now, lr, tr, mode, kind)
+        local hist = st.hist
+        if #hist > 0 then
+            local d = sdelta(st.lr, lr)
+            if math.abs(d) > 90 then      -- loncatan (line di-reset game): buang riwayat
+                hist = {}
+                st.hist = hist
+                st.u = 0
+            else
+                st.u += d
+            end
+        end
+        st.lr = lr
+        hist[#hist + 1] = { t = now, u = st.u }
+        while #hist > 0 and now - hist[1].t > 0.25 do table.remove(hist, 1) end
+        local n = #hist
+        if st.fired or n < 4 then return false end
+
+        local first, mid, last = hist[1], hist[math.ceil(n / 2)], hist[n]
+        local span = last.t - first.t
+        if span < 0.07 or mid.t <= first.t or last.t <= mid.t then return false end
+        local w1 = (mid.u - first.u) / (mid.t - first.t)
+        local w2 = (last.u - mid.u) / (last.t - mid.t)
+        local w = (last.u - first.u) / span
+        local wa = math.abs(w)
+        if wa < 60 or wa > 1500 then return false end
+        if w1 * w2 <= 0 or math.abs(w1 - w2) > 0.3 * math.max(math.abs(w1), math.abs(w2)) then return false end
+
+        local s = w > 0 and 1 or -1
+        local cfg = SC_WINDOW[kind]
+        local h = cfg.half
+        local c0 = (tr + cfg.center) % 360
+        -- Legit: sekitar tengah zona perfect (jitter kecil). Instant: secepat mungkin, yaitu tepi masuk zona.
+        -- Offset dijepit supaya pendaratan paling awal (aim - 1/2 langkah frame) tidak jatuh sebelum zona (itu pasti gagal).
+        local step = wa * span / (n - 1)                                 -- derajat per frame
+        local off = (mode == "Instant") and (-h + 1) or (st.jit * h)     -- offset searah gerak line
+        off = math.min(math.max(off, -h + step * 0.5 + 2), h)
+        local aim = (c0 + s * off) % 360
+        local dist = ((aim - lr) * s) % 360                              -- derajat tersisa sampai aim
+        -- klik diproses ~1 frame + SC_LEAD setelah keputusan; +0.5 frame supaya menembak di frame yang paling dekat ke aim
+        local travel = wa * (1.5 * span / (n - 1) + SC_LEAD)
+        local late = cfg.late - off                                      -- sudah lewat aim tapi masih di zona
+        return dist <= travel or dist >= 360 - late
+    end
+    -- END_DECIDE
+
     local function onFrame()
         local genOn, trapOn = SC.Enabled, TrapSkill.Enabled
         if not (genOn or trapOn) then return end
@@ -5189,34 +5242,12 @@ do
         local lr, tr = line.Rotation % 360, target.Rotation % 360
 
         -- skill check baru (kind / goal berubah) -> state bersih
-        if st.kind ~= kind or st.goalRot == nil or math.abs(sdelta(st.goalRot, tr)) > 3 then
-            st = { kind = kind, goalRot = tr, fired = false, tries = 0, jit = math.random() * 0.5 - 0.25 }
+        if st.kind ~= kind or st.goalRot == nil or math.abs(sdelta(st.goalRot, tr)) > 1.5 then
+            st = { kind = kind, goalRot = tr, fired = false, tries = 0, jit = math.random() * 0.5 - 0.25, hist = {}, u = 0 }
             if UIS.TouchEnabled then pcall(SC_FindButton) end -- pre-resolve tombol di luar jalur klik
         end
 
-        local prevLR, prevT = st.lr, st.t
-        st.lr, st.t = lr, now
-        if not prevLR then return end
-        local dt = now - prevT
-        if dt <= 0 or dt > 0.25 then st.w = nil return end
-        local w = sdelta(prevLR, lr) / dt
-        st.w = st.w and (st.w * 0.5 + w * 0.5) or w
-        st.dt = st.dt and (st.dt * 0.8 + dt * 0.2) or dt
-        if st.fired then return end
-
-        local wa = math.abs(st.w)
-        if wa < 20 then return end
-        local s = st.w > 0 and 1 or -1
-        local cfg = SC_WINDOW[kind]
-        local h = cfg.half
-        local c0 = (tr + cfg.center) % 360
-        -- Legit: sekitar tengah window (jitter kecil). Instant: begitu klik dipastikan mendarat di dalam window (tepi masuk).
-        local off = (mode == "Instant") and (-0.55 * h) or (st.jit * h)   -- offset searah gerak line
-        local aim = (c0 + s * off) % 360
-        local dist = ((aim - lr) * s) % 360                              -- derajat tersisa sampai aim
-        local travel = wa * (math.max(st.dt, dt) + SC_LEAD)              -- derajat yang ditempuh sampai klik diproses
-        local lateTol = h * 0.9 - off                                    -- sudah lewat aim tapi masih di dalam window
-        if dist <= travel or dist >= 360 - lateTol then
+        if SC_Decide(st, now, lr, tr, mode, kind) then
             st.fired = true
             local mine = st
             task.spawn(function()
@@ -18310,13 +18341,21 @@ do
         end
     end)
 
-    -- AUTO SAVE: simpan semua setting otomatis (tiap 3 detik kalau ada yang berubah)
-    -- dan pulihkan saat script dijalankan lagi.
+    -- AUTO SAVE v2
+    -- Fix: (1) dulu cuma simpan tiap 3 dtk -> perubahan terakhir hilang saat keluar. Sekarang cek tiap 1 dtk + flush langsung
+    --      saat menu Roblox dibuka / app di-background / pindah server / player keluar / UI ditutup.
+    --      (2) kontrol yang dibuat telat tidak ikut direstore lalu ketimpa default. Sekarang restore bertahap, dan key yang
+    --      belum direstore tidak ditimpa.
+    --      (3) file tidak lagi ditimpa snapshot parsial (merge) + ada backup .bak kalau file rusak saat app dimatikan.
     local autoSavePath = ConfigDir .. "/_autosave.json"
+    local autoSaveBakPath = ConfigDir .. "/_autosave.bak"
     local autoSavePrefPath = ConfigDir .. "/_autosave_pref.json"
     local autoSaveEnabled = true
-    local autoSaveReady = false
     local autoSaveLast = nil
+    local autoSaveStore = {}       -- _controls terakhir yang diketahui (merge dgn nilai UI sekarang)
+    local autoSavePending = {}     -- key tersimpan yang kontrolnya belum dibuat / belum direstore
+    local autoSaveRestoreDone = false
+    local autoSaveWarned = false
     if type(readfile) == "function" and type(isfile) == "function" and isfile(autoSavePrefPath) then
         local okPref, rawPref = pcall(readfile, autoSavePrefPath)
         if okPref and type(rawPref) == "string" then
@@ -18328,6 +18367,7 @@ do
     CreateToggle(ConfigSection, "AUTO SAVE", autoSaveEnabled, function(enabled)
         autoSaveEnabled = enabled == true
         autoSaveLast = nil
+        if autoSaveEnabled then autoSavePending = {} end -- state UI sekarang yang jadi acuan
         ensureConfigDir()
         if type(writefile) == "function" then
             local ok, encoded = pcall(function() return HttpService:JSONEncode({Enabled = autoSaveEnabled}) end)
@@ -18341,51 +18381,103 @@ do
     local autoSaveKey = ctlBase(ConfigSection, "AUTO SAVE")
     local autoLoadKey = ctlBase(ConfigSection, "AUTO LOAD LAST CONFIG")
 
-    local function restoreAutoSave()
-        if type(readfile) ~= "function" or type(isfile) ~= "function" or not isfile(autoSavePath) then return false end
-        local okRead, raw = pcall(readfile, autoSavePath)
-        if not okRead or type(raw) ~= "string" then return false end
+    local function readAutoSnapshot(path)
+        if type(readfile) ~= "function" or type(isfile) ~= "function" or not isfile(path) then return nil end
+        local okRead, raw = pcall(readfile, path)
+        if not okRead or type(raw) ~= "string" or raw == "" then return nil end
         local okDecode, snapshot = pcall(function() return HttpService:JSONDecode(raw) end)
-        if not okDecode or type(snapshot) ~= "table" or type(snapshot._controls) ~= "table" then return false end
-        local applied = 0
-        for key, value in pairs(snapshot._controls) do
-            -- save lama (tema hijau) tidak boleh menimpa warna aksen merah yang baru
-            local skipAccent = snapshot._theme ~= "crimson" and key == "Accent Color"
-            if key ~= autoSaveKey and key ~= autoLoadKey and not skipAccent then
-                local control = UI.controls[key]
-                if control and type(control.Set) == "function" then
-                    if pcall(function() control.Set(value, true) end) then applied = applied + 1 end
+        if okDecode and type(snapshot) == "table" and type(snapshot._controls) == "table" then return snapshot end
+        return nil
+    end
+
+    do -- muat data tersimpan (file utama, fallback .bak)
+        local saved = readAutoSnapshot(autoSavePath) or readAutoSnapshot(autoSaveBakPath)
+        if saved then
+            for key, value in pairs(saved._controls) do
+                -- save lama (tema hijau) tidak boleh menimpa warna aksen merah yang baru
+                local skipAccent = saved._theme ~= "crimson" and key == "Accent Color"
+                if key ~= autoSaveKey and key ~= autoLoadKey and not skipAccent then
+                    autoSaveStore[key] = value
+                    if autoSaveEnabled then autoSavePending[key] = value end
                 end
             end
         end
-        configNotify("Auto save dimuat • " .. applied .. " setting")
-        return true
     end
 
-    task.spawn(function()
-        task.wait(1.6) -- tunggu semua kontrol selesai dibuat
-        if autoSaveEnabled and not autoLoadApplied then
-            pcall(restoreAutoSave)
-        end
-        task.wait(1.5)
-        autoSaveReady = true
-        while task.wait(3) do
-            if not (ScreenGui and ScreenGui.Parent) then break end
-            if autoSaveEnabled and autoSaveReady and type(writefile) == "function" then
-                pcall(function()
-                    local snapshot = buildConfigSnapshot()
-                    snapshot._name = "_autosave"
-                    snapshot._theme = "crimson"
-                    snapshot._controls[autoSaveKey] = nil
-                    snapshot._controls[autoLoadKey] = nil
-                    local signature = HttpService:JSONEncode(snapshot._controls)
-                    if signature ~= autoSaveLast then
-                        ensureConfigDir()
-                        writefile(autoSavePath, HttpService:JSONEncode(snapshot))
-                        autoSaveLast = signature
-                    end
-                end)
+    local function applyAutoPending()
+        local applied = 0
+        for key, value in pairs(autoSavePending) do
+            local control = UI.controls[key]
+            if control and type(control.Set) == "function" then
+                autoSavePending[key] = nil
+                if pcall(function() control.Set(value, true) end) then applied = applied + 1 end
             end
+        end
+        return applied
+    end
+
+    local function flushAutoSave()
+        if not autoSaveEnabled or not autoSaveRestoreDone or type(writefile) ~= "function" then return end
+        local ok, err = pcall(function()
+            local controls = buildConfigSnapshot()._controls
+            controls[autoSaveKey] = nil
+            controls[autoLoadKey] = nil
+            for key, value in pairs(controls) do
+                if autoSavePending[key] == nil then autoSaveStore[key] = value end
+            end
+            local signature = HttpService:JSONEncode(autoSaveStore)
+            if signature == autoSaveLast then return end
+            local encoded = HttpService:JSONEncode({
+                _version = 1, _timestamp = os.time(), _name = "_autosave", _theme = "crimson", _controls = autoSaveStore,
+            })
+            ensureConfigDir()
+            writefile(autoSaveBakPath, encoded)   -- backup dulu; kalau app mati saat nulis file utama, .bak masih utuh
+            writefile(autoSavePath, encoded)
+            autoSaveLast = signature
+        end)
+        if not ok and not autoSaveWarned then
+            autoSaveWarned = true
+            warn("[NexXhub] Auto save gagal: " .. tostring(err))
+        end
+    end
+    UI.flushAutoSave = flushAutoSave
+
+    -- flush instan saat kemungkinan keluar
+    local function hookFlush(name, signal, filter)
+        if not signal then return end
+        pcall(function()
+            setConn(name, signal:Connect(function(...)
+                if filter and not filter(...) then return end
+                flushAutoSave()
+            end))
+        end)
+    end
+    hookFlush("NexXhub_AS_MenuOpened", game:GetService("GuiService").MenuOpened)
+    hookFlush("NexXhub_AS_FocusLost", UserInputService.WindowFocusReleased)
+    hookFlush("NexXhub_AS_Leaving", Players.PlayerRemoving, function(plr) return plr == LocalPlayer end)
+    hookFlush("NexXhub_AS_Teleport", LocalPlayer.OnTeleport)
+    hookFlush("NexXhub_AS_GuiGone", ScreenGui.AncestryChanged, function() return ScreenGui.Parent == nil end)
+    hookFlush("NexXhub_AS_GuiDestroying", ScreenGui.Destroying)
+
+    task.spawn(function()
+        task.wait(1.6) -- tunggu kontrol awal selesai dibuat
+        local restored = 0
+        if autoSaveEnabled and not autoLoadApplied then
+            restored = applyAutoPending()
+        else
+            autoSavePending = {}
+        end
+        if restored > 0 then configNotify("Auto save dimuat • " .. restored .. " setting") end
+        task.wait(1.0)
+        autoSaveRestoreDone = true
+        local t0 = os.clock()
+        while true do
+            if not (ScreenGui and ScreenGui.Parent) then flushAutoSave() break end
+            if autoLoadApplied then autoSavePending = {} end
+            -- kontrol yang dibuat telat (tab dibuat lazy) tetap direstore dalam 60 dtk pertama
+            if next(autoSavePending) ~= nil and os.clock() - t0 < 60 then pcall(applyAutoPending) end
+            flushAutoSave()
+            task.wait(1)
         end
     end)
 end
