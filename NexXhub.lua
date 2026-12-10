@@ -3577,7 +3577,6 @@ addPlace(P("Survivor", "TWIST OF FATE", { "TWIST OF FATE" }))
 addPlace(P("Survivor", "SURVIVAL", { "GOD MODE", "ANTI FALL DAMAGE", "AUTO DODGE CROUCH", "AUTO DODGE SPEAR" }))
 addPlace(P("Survivor", "AUTO SKILL CHECK", { "AUTO SKILL CHECK" }))
 addPlace(P("Survivor", "AUTO SKILL CHECK TRAP", { "AUTO SKILL CHECK TRAP" }))
-addPlace(P("Survivor", "AUTO PALLET", { "AUTO PALLET" }))
 addPlace(P("Survivor", "ANTI SLOW VAULT", { "VAULT", "ANTI SLOW VAULT" }))
 addPlace(P("Survivor", "FAKE PERKS", { "QUICK RECOVERY", "PERFECT LANDING", "ADRENALINE RUSH", "PERK COOLDOWN" }))
 addPlace(P("Survivor", "FLOWSTATE", { "FLOWSTATE" }))
@@ -5296,7 +5295,7 @@ pcall(function()
     if vb and vb:IsA("BindableEvent") then vb.Event:Connect(function() NexXhubState.LastVault = os.clock() end) end
 end)
 
-NexXhubState.IsLocked = function() return os.clock() < (NexXhubState.ParryReadyAt or 0) end
+-- (override IsLocked dihapus: menimpa cek IsHooked/Carried/Downed asli di atas)
 
 
 NexXhubState.CreateDropdown = function(parent, name, options, default, callback, optionImageResolver)
@@ -6067,24 +6066,28 @@ local function AS_ApplySpeed(enabled)
     end
 end
 
+local hideApplied = false
 local function AS_HideUI()
-    local hidden = AutoSkill.HideUI
+    local hidden = AutoSkill.HideUI and true or false
+    if not hidden and not hideApplied then return end
     for _, gn in ipairs({"SkillCheckPromptGui","SkillCheckPromptGui-con"}) do
-        local root=PGui2:FindFirstChild(gn,true)
+        local root = PGui2:FindFirstChild(gn, true)
         if root then
             if root:IsA("ScreenGui") then
-                root.Enabled = not hidden
-            else
+                if hidden then root.Enabled = false
+                elseif hideApplied then root.Enabled = true end
+            elseif hidden then
                 for _, o in ipairs(root:GetDescendants()) do
-                    if o:IsA("GuiObject") then o.Visible = not hidden end
+                    if o:IsA("GuiObject") then o.Visible = false end
                 end
             end
         end
     end
+    hideApplied = hidden
 end
 
 setConn("NexXhub_AutoSkill", Rns.RenderStepped:Connect(function()
-    AS_ApplySpeed(AutoSkill.Active)
+    AS_ApplySpeed(AutoSkill.Active and AutoSkill.SpeedTouched == true)
     AS_HideUI()
 end))
 
@@ -6623,7 +6626,7 @@ do
     local SC_TouchID = 8822
     local SC_ActionPath = "Survivor-mob.Controls.action.check"
     local SC_CENTER = 113.00
-    local SC_CLICK_DELAY = 0.04
+    local SC_CLICK_DELAY = 0
     local SC_HALF = 7
     local SC_RECHECK = 0.2
     local SC_RESET_HIDE = 1.5
@@ -6681,8 +6684,24 @@ do
         if SC.Forced == v then return end
         SC.Forced = v
     end
+    local function SC_Snap()
+        if not SC.Enabled then return end
+        local mode = SC.Mode
+        if SC.AutoLegit and SC.Forced then mode = "Legit" end
+        if mode ~= "Instant" then return end
+        local pGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        local prompt = pGui and pGui:FindFirstChild("SkillCheckPromptGui")
+        local check = prompt and prompt:FindFirstChild("Check")
+        if not check or not check.Visible then return end
+        local tp0, tg0 = check:FindFirstChild("TrapPerfect"), check:FindFirstChild("TrapGoal")
+        if (tp0 and tp0.Visible) or (tg0 and tg0.Visible) then return end
+        local line, goal = check:FindFirstChild("Line"), check:FindFirstChild("Goal")
+        if line and goal then line.Rotation = goal.Rotation + SC_CENTER end
+    end
     local function SC_Start()
         if SC.Connection then SC.Connection:Disconnect(); SC.Connection = nil end
+        if SC.Extra then for _, c in ipairs(SC.Extra) do pcall(function() c:Disconnect() end) end; SC.Extra = nil end
+        pcall(function() RS:UnbindFromRenderStep("Nexx_SCSnap") end)
         SC.Connection = RS.RenderStepped:Connect(function(dt)
             if not SC.Enabled then return end
             local pGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
@@ -6761,10 +6780,14 @@ do
                 end
             end
         end)
+        SC.Extra = { RS.Stepped:Connect(SC_Snap), RS.Heartbeat:Connect(SC_Snap) }
+        pcall(function() RS:BindToRenderStep("Nexx_SCSnap", Enum.RenderPriority.Last.Value, SC_Snap) end)
         setConn("Nexx_NuxxSkillCheck", SC.Connection)
     end
     local function SC_Stop()
         if SC.Connection then SC.Connection:Disconnect(); SC.Connection = nil end
+        if SC.Extra then for _, c in ipairs(SC.Extra) do pcall(function() c:Disconnect() end) end; SC.Extra = nil end
+        pcall(function() RS:UnbindFromRenderStep("Nexx_SCSnap") end)
         SC.Busy = false; SC.Forced = false; SC.HiddenSince = nil; SC.PrevRot = nil
     end
 
@@ -6836,6 +6859,7 @@ end)
 
 CreateSlider(AutomationSection, "Skill Check Speed", 0.1, 3, 1, "x", function(v)
     AutoSkill.Speed = v
+    AutoSkill.SpeedTouched = (v ~= 1)
 end, 1)
 
 
@@ -6911,103 +6935,6 @@ do
     CreateToggle(FallSection, "Anti Fall Damage", false, function(v)
         NF.On = v and true or false
     end)
-end
-
--- AUTO PALLET (Pallet Reflex dari NUXX Hub): otomatis drop pallet terdekat saat killer mendekat
-do
-    local AP = { On = false, Dist = 20, LastDrop = 0, LastScan = 0, Used = {} }
-    local function killerRoot()
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr ~= LocalPlayer and plr.Team and plr.Team.Name == "Killer" and plr.Character then
-                local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
-                if hrp then return hrp end
-            end
-        end
-        return nil
-    end
-    local function allPallets()
-        local list = {}
-        local map = workspace:FindFirstChild("Map")
-        if not map then return list end
-        for _, obj in ipairs(map:GetDescendants()) do
-            if obj.Name == "Palletwrong" and (obj:IsA("Model") or obj:IsA("Folder")) then
-                table.insert(list, obj)
-            end
-        end
-        return list
-    end
-    local function isDropped(pal)
-        if not pal or not pal.Parent then return true end
-        if AP.Used[pal] then return true end
-        local ok, destroyed = pcall(function() return pal:GetAttribute("Destroyed") end)
-        if ok and destroyed == true then return true end
-        local ok2, broken = pcall(function() return pal:GetAttribute("Broken") end)
-        if ok2 and broken == true then return true end
-        if not pal:FindFirstChildWhichIsA("BasePart", true) then return true end
-        return false
-    end
-    local function slidePoint(model)
-        local slide = model:FindFirstChild("PalletPointSlide")
-        if slide then return slide end
-        for _, child in ipairs(model:GetDescendants()) do
-            if child.Name == "PalletPointSlide" then return child end
-        end
-        return model:FindFirstChild("PalletPoint")
-    end
-
-    setConn("Nexx_AutoPallet", RunService.Heartbeat:Connect(function()
-        if not AP.On then return end
-        if not (LocalPlayer.Team and LocalPlayer.Team.Name == "Survivor") then return end
-        local now = tick()
-        if now - AP.LastScan < 0.2 then return end
-        AP.LastScan = now
-        if now - AP.LastDrop < 2.5 then return end
-        pcall(function()
-            local char = LocalPlayer.Character
-            local myRoot = char and char:FindFirstChild("HumanoidRootPart")
-            local hum = char and char:FindFirstChildOfClass("Humanoid")
-            if not myRoot or not hum or hum.Health <= 0 then return end
-            local kRoot = killerRoot()
-            if not kRoot then return end
-            if (myRoot.Position - kRoot.Position).Magnitude > AP.Dist then return end
-            local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-            local palletFold = remotes and remotes:FindFirstChild("Pallet")
-            local dropEvent = palletFold and palletFold:FindFirstChild("PalletDropEvent")
-            if not dropEvent then return end
-            local best, bestDist = nil, 8
-            for _, pal in ipairs(allPallets()) do
-                if not isDropped(pal) then
-                    local ref = pal:FindFirstChild("PalletPoint")
-                        or pal:FindFirstChild("PalletPointSlide")
-                        or pal:FindFirstChildWhichIsA("BasePart", true)
-                    if ref then
-                        local d = (myRoot.Position - ref.Position).Magnitude
-                        if d < bestDist then bestDist = d; best = pal end
-                    end
-                end
-            end
-            if best then
-                local target = slidePoint(best)
-                if target then
-                    pcall(function() dropEvent:FireServer(target) end)
-                    AP.Used[best] = true
-                    AP.LastDrop = tick()
-                end
-            end
-        end)
-    end))
-    setConn("Nexx_AutoPalletChar", LocalPlayer.CharacterAdded:Connect(function()
-        task.wait(0.5); AP.Used = {}
-    end))
-
-    local PalletSection = CreateSection(SurvTab, "AUTO PALLET", false)
-    CreateToggle(PalletSection, "Auto Pallet", false, function(v)
-        AP.On = v and true or false
-        AP.Used = {}
-    end)
-    CreateSlider(PalletSection, "Pallet Distance", 5, 50, AP.Dist, " studs", function(v)
-        AP.Dist = tonumber(v) or 20
-    end, 0)
 end
 
 -- Manual Generator UI removed as requested.
@@ -9338,6 +9265,10 @@ xpcall(function()
         if not hum or not hrp or not cam or hum.Health <= 0 then return end
         local st = c:GetAttribute("State")
         if st == "Downed" or st == "Dead" then return end
+        if NexXhubState.IsLocked and NexXhubState.IsLocked() then
+            if hum.AutoRotate == false then hum.AutoRotate = true end
+            return
+        end
 
         if hum.AutoRotate ~= false then hum.AutoRotate = false end
         local look, right = cam.CFrame.LookVector, cam.CFrame.RightVector
@@ -10616,17 +10547,62 @@ xpcall(function()
         return obj:FindFirstChildWhichIsA("BasePart", true) == nil
     end
 
+    local CollectionService = game:GetService("CollectionService")
+    local lastPalletScan = 0
+
+    local function IsPalletName(n)
+        n = string.lower(n)
+        return n == "pallet" or n == "palletwrong"
+    end
+
+    -- cari root pallet dari sebuah instance (Model/Folder bernama Pallet/Palletwrong, atau model kecil terdekat)
+    local function PalletRoot(inst)
+        local p, fallback = inst, nil
+        while p and p ~= Workspace do
+            if (p:IsA("Model") or p:IsA("Folder")) and IsPalletName(p.Name) then
+                local top = p
+                local q = p.Parent
+                while q and q ~= Workspace do
+                    if (q:IsA("Model") or q:IsA("Folder")) and IsPalletName(q.Name) then top = q end
+                    q = q.Parent
+                end
+                return top
+            end
+            if not fallback and p:IsA("Model") then fallback = p end
+            p = p.Parent
+        end
+        return fallback
+    end
+
+    local function ScanPallets()
+        local function add(inst)
+            local root = PalletRoot(inst)
+            if root then CachedPallet[root] = true end
+        end
+        for _, tag in ipairs({"PalletPointSlide", "PalletPoint"}) do
+            for _, inst in ipairs(CollectionService:GetTagged(tag)) do pcall(add, inst) end
+        end
+        local map = Workspace:FindFirstChild("Map")
+        if map then
+            for _, inst in ipairs(map:GetDescendants()) do
+                local n = inst.Name
+                if n == "PalletPointSlide" or n == "PalletPoint" or (IsPalletName(n) and (inst:IsA("Model") or inst:IsA("Folder"))) then
+                    pcall(add, inst)
+                end
+            end
+        end
+    end
+
     local function CacheObject(obj)
         if not obj then return end
         local ln = string.lower(obj.Name)
         if string.find(ln, "scp", 1, true) then CachedSCP[obj] = true end
-        if (obj.Name == "Palletwrong" or obj.Name == "Pallet") and obj:IsA("Model") then
-            local p = obj.Parent
-            while p and p ~= Workspace do
-                if p:IsA("Model") and (p.Name == "Palletwrong" or p.Name == "Pallet") then return end
-                p = p.Parent
-            end
-            CachedPallet[obj] = true
+        if IsPalletName(obj.Name) and (obj:IsA("Model") or obj:IsA("Folder")) then
+            local root = PalletRoot(obj)
+            if root then CachedPallet[root] = true end
+        elseif obj.Name == "PalletPointSlide" or obj.Name == "PalletPoint" then
+            local root = PalletRoot(obj)
+            if root then CachedPallet[root] = true end
         end
     end
 
@@ -10645,7 +10621,7 @@ xpcall(function()
         end
         local h = UI.newBoxHL()
         h.Name = "__NexXhubObjectESP__"
-        h.Adornee = obj
+        h.Adornee = (obj:IsA("Model") or obj:IsA("BasePart")) and obj or obj:FindFirstChildWhichIsA("BasePart", true)
         h.FillColor = color
         h.OutlineColor = color
         h.FillTransparency = _G.NexXhubESPTransparency or 0.7
@@ -10662,6 +10638,10 @@ xpcall(function()
         if obj:IsA("Model") then
             local ok, pivot = pcall(function() return obj:GetPivot().Position end)
             if ok then return pivot end
+            local part = obj:FindFirstChildWhichIsA("BasePart", true)
+            return part and part.Position or nil
+        end
+        if obj:IsA("Folder") then
             local part = obj:FindFirstChildWhichIsA("BasePart", true)
             return part and part.Position or nil
         end
@@ -10779,6 +10759,10 @@ xpcall(function()
         end
         local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
         if not root then return end
+        if OESP.Pallet and os.clock() - lastPalletScan > 4 then
+            lastPalletScan = os.clock()
+            pcall(ScanPallets)
+        end
         if OESP.Pallet then
             for obj in pairs(CachedPallet) do
                 if not obj.Parent then
@@ -10817,7 +10801,7 @@ xpcall(function()
     end)
     CreateToggle(ObjectESPSection, "ESP Pallet", false, function(v)
         OESP.Pallet = v
-        if v then EnsureObjectCache() else for obj in pairs(CachedPallet) do RemoveESP(obj) end end
+        if v then EnsureObjectCache(); lastPalletScan = os.clock(); pcall(ScanPallets) else for obj in pairs(CachedPallet) do RemoveESP(obj) end end
     end)
     CreateToggle(ObjectESPSection, "ESP Vault", false, function(v)
         -- This source detects VaultTrigger through the existing window renderer.
@@ -19759,7 +19743,7 @@ xpcall(function()
         { "OBJECT ESP" }
     )
     arrange("Survivor",
-        { "AUTO PARRY", "AUTO SKILL CHECK", "AUTO SKILL CHECK TRAP", "AUTO PALLET", "ANTI SLOW VAULT", "FAST BANDAGE" },
+        { "AUTO PARRY", "AUTO SKILL CHECK", "AUTO SKILL CHECK TRAP", "ANTI SLOW VAULT", "FAST BANDAGE" },
         { "SILENT AIM TOF", "AIMBOT SURVIVOR", "SILENT FLASHLIGHT", "SURVIVAL", "FLOWSTATE", "FAKE PERKS" }
     )
     arrange("Killer",
