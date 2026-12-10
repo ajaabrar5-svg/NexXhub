@@ -4476,7 +4476,7 @@ end
 local hideApplied = false
 local function AS_HideUI()
     -- Keep the prompt visible to the timing detector while Auto Skill Check is active.
-    local hidden = AutoSkill.HideUI and not AutoSkill.Active
+    local hidden = AutoSkill.HideUI and not AutoSkill.Active and not AutoSkill.TrapActive
     if not hidden and not hideApplied then return end
     for _, gn in ipairs({"SkillCheckPromptGui","SkillCheckPromptGui-con"}) do
         local root = PGui2:FindFirstChild(gn, true)
@@ -5021,242 +5021,258 @@ setConn("NexXhub_RiotShield", RunService.RenderStepped:Connect(function()
     end
 end))
 
--- AUTO SKILL CHECK (generator) — engine dari NUXX Hub (mode Legit / Instant + Legit on KS)
+-- AUTO SKILL CHECK (generator + trap) — engine v2
+-- Fix: sampling berbasis waktu + prediksi sudut (line 360 deg/s lompat > window 14 deg di FPS rendah -> dulu sering kelewat -> meledak),
+-- klik fallback mobile->Space, cache GUI (tanpa scan rekursif tiap frame), "Legit on KS" aktif lagi, trap pakai engine yang sama.
 do
     local GuiService = game:GetService("GuiService")
     local VIM = game:GetService("VirtualInputManager")
     local UIS = game:GetService("UserInputService")
     local RS = game:GetService("RunService")
-    local SC = { Enabled = false, Mode = "Legit", Busy = false, Connection = nil, AutoLegit = false, Forced = false, HiddenSince = nil, PrevRot = nil, LastPrompt = nil }
+
+    -- ===== CONFIG =====
     local SC_TouchID = 8822
     local SC_ActionPath = "Survivor-mob.Controls.action.check"
-    local SC_CENTER = 113.00
-    local SC_CLICK_DELAY = 0
-    local SC_HALF = 7
-    local SC_RECHECK = 0.2
-    local SC_RESET_HIDE = 1.5
-    local SC_LEAD = 0
-    local SC_ALIGN_WAIT = 0.06
+    local SC_LEAD = 0.012     -- detik, latensi input di luar 1 frame. Klik kecepatan: naikkan jika kena terlalu awal, turunkan jika telat
+    local SC_KS_RANGE = 70    -- studs: killer sedekat ini = "KS" -> paksa Legit
+    local SC_WINDOW = {
+        gen  = { center = 113, half = 7 },  -- relatif ke Goal.Rotation
+        trap = { center = 109, half = 7 },  -- relatif ke TrapPerfect/TrapGoal.Rotation
+    }
 
+    local SC = { Enabled = false, Mode = "Legit", AutoLegit = false }
+    local TrapSkill = { Enabled = false, Mode = "Legit" }
+    local st = {}                    -- state per skill check
+    local gui = { lastScan = 0 }     -- cache GUI
+    local btn = nil                  -- cache tombol mobile
+    local ks = { near = false, t = 0 }
+
+    local function sdelta(a, b)
+        local d = (b - a) % 360
+        if d > 180 then d = d - 360 end
+        return d
+    end
+
+    -- ===== INPUT =====
     local function SC_PressSpace()
-        local began = pcall(function()
-            VIM:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
-        end)
+        local began = pcall(function() VIM:SendKeyEvent(true, Enum.KeyCode.Space, false, game) end)
         if began then task.wait(0.02) end
         pcall(function() VIM:SendKeyEvent(false, Enum.KeyCode.Space, false, game) end)
         return began
     end
-    local function SC_GetActionTarget()
+    local function SC_FindButton()
+        if btn and btn.Parent and btn.Visible and btn.AbsoluteSize.X > 0 then return btn end
         local pGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
         if not pGui then return nil end
-        local current = pGui
+        local cur = pGui
         for seg in string.gmatch(SC_ActionPath, "[^%.]+") do
-            current = current and current:FindFirstChild(seg)
+            cur = cur and cur:FindFirstChild(seg)
         end
-        if current and current:IsA("GuiObject") and current.Visible then return current end
-
-        -- Mobile UI hierarchy differs between game versions; search visible check buttons.
-        local mob = pGui:FindFirstChild("Survivor-mob")
-        local controls = mob and mob:FindFirstChild("Controls")
-        local action = controls and controls:FindFirstChild("action")
-        local candidate = action and action:FindFirstChild("check", true)
-        if candidate and candidate:IsA("GuiObject") and candidate.Visible then return candidate end
-        candidate = pGui:FindFirstChild("check", true)
-        if candidate and candidate:IsA("GuiObject") and candidate.Visible then return candidate end
+        local cand = cur
+        if not (cand and cand:IsA("GuiObject") and cand.Visible) then
+            local mob = pGui:FindFirstChild("Survivor-mob")
+            local controls = mob and mob:FindFirstChild("Controls")
+            local action = controls and controls:FindFirstChild("action")
+            cand = action and action:FindFirstChild("check", true)
+            if not (cand and cand:IsA("GuiObject") and cand.Visible) then
+                cand = pGui:FindFirstChild("check", true)
+            end
+        end
+        if cand and cand:IsA("GuiObject") and cand.Visible and cand.AbsoluteSize.X > 0 and cand.AbsoluteSize.Y > 0 then
+            btn = cand
+            return cand
+        end
         return nil
     end
-    local function SC_TriggerMobileButton()
-        local b = SC_GetActionTarget()
-        if not (b and b:IsA("GuiObject") and b.Visible and b.AbsoluteSize.X > 0 and b.AbsoluteSize.Y > 0) then
-            return false
-        end
+    local function SC_TouchButton()
+        local b = SC_FindButton()
+        if not b then return false end
         local p, sz = b.AbsolutePosition, b.AbsoluteSize
         local screenGui = b:FindFirstAncestorOfClass("ScreenGui")
         local inset = (screenGui and screenGui.IgnoreGuiInset) and Vector2.zero or GuiService:GetGuiInset()
-        local cx, cy = p.X + (sz.X / 2) + inset.X, p.Y + (sz.Y / 2) + inset.Y
+        local cx, cy = p.X + sz.X / 2 + inset.X, p.Y + sz.Y / 2 + inset.Y
         local began
         if NexXhubState.BeginSyntheticTouch then
             began = NexXhubState.BeginSyntheticTouch(SC_TouchID, cx, cy)
         else
-            began = pcall(function()
-                VIM:SendTouchEvent(SC_TouchID, Enum.UserInputState.Begin.Value, cx, cy)
-            end)
+            began = pcall(function() VIM:SendTouchEvent(SC_TouchID, Enum.UserInputState.Begin.Value, cx, cy) end)
         end
         if began then task.wait(0.025) end
         if NexXhubState.EndSyntheticTouch then
             NexXhubState.EndSyntheticTouch(SC_TouchID, cx, cy)
         else
-            pcall(function()
-                VIM:SendTouchEvent(SC_TouchID, Enum.UserInputState.End.Value, cx, cy)
-            end)
+            pcall(function() VIM:SendTouchEvent(SC_TouchID, Enum.UserInputState.End.Value, cx, cy) end)
         end
         return began
     end
     local function SC_Click()
-        local ok = UIS.TouchEnabled and SC_TriggerMobileButton() or SC_PressSpace()
+        local ok = false
+        if UIS.TouchEnabled then ok = SC_TouchButton() end
+        if not ok then ok = SC_PressSpace() end  -- fallback: dulu mobile tanpa tombol = tidak klik sama sekali
         pcall(function()
             if NexXhubState.ReleaseSyntheticInputs then NexXhubState.ReleaseSyntheticInputs() end
         end)
         return ok
     end
-    local function SC_LineShown()
+
+    -- ===== GUI (cache) =====
+    local function resolveGui()
+        if gui.check and gui.check.Parent and gui.line and gui.line.Parent then return true end
+        local now = os.clock()
+        if now - gui.lastScan < 0.1 then return false end
+        gui.lastScan = now
+        gui.prompt, gui.check, gui.line = nil, nil, nil
         local pGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-        local prompt = pGui and pGui:FindFirstChild("SkillCheckPromptGui")
-        if not prompt or prompt.Enabled == false then return false end
-        local check = prompt:FindFirstChild("Check")
-        local line = check and check:FindFirstChild("Line")
-        return (check and check.Visible and line and line.Visible) and true or false
-    end
-    local function SC_LineInGoal(line, goal)
-        local lr = line.Rotation % 360
-        local gr = goal.Rotation % 360
-        local sR = (gr + SC_CENTER - SC_HALF) % 360
-        local eR = (gr + SC_CENTER + SC_HALF) % 360
-        return (sR > eR and (lr >= sR or lr <= eR)) or (lr >= sR and lr <= eR)
-    end
-    local function SC_SetForced(v)
-        if SC.Forced == v then return end
-        SC.Forced = v
-    end
-    -- Intentionally do not alter Line.Rotation: the server validates the real skill-check timing.
-    local function SC_Snap() end
-    local function SC_Start()
-        if SC.Connection then SC.Connection:Disconnect(); SC.Connection = nil end
-        if SC.Extra then for _, c in ipairs(SC.Extra) do pcall(function() c:Disconnect() end) end; SC.Extra = nil end
-        pcall(function() RS:UnbindFromRenderStep("Nexx_SCSnap") end)
-        SC.LastClickAt = 0
-        SC.Connection = RS.RenderStepped:Connect(function(dt)
-            if not SC.Enabled then return end
-            local pGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-            local prompt = pGui and pGui:FindFirstChild("SkillCheckPromptGui")
-            local check = prompt and prompt:FindFirstChild("Check")
-            if not check or not check.Visible then
-                SC.PrevRot = nil
-                SC.LastClickAt = 0
-                SC.LastPrompt = nil
-                if SC.Forced then
-                    local now = os.clock()
-                    if not SC.HiddenSince then SC.HiddenSince = now
-                    elseif now - SC.HiddenSince >= SC_RESET_HIDE then SC_SetForced(false) end
-                end
-                return
+        if not pGui then return false end
+        for _, gn in ipairs({ "SkillCheckPromptGui", "SkillCheckPromptGui-con" }) do
+            local prompt = pGui:FindFirstChild(gn, true)
+            local check = prompt and prompt:FindFirstChild("Check", true)
+            local line = check and check:FindFirstChild("Line", true)
+            if line then
+                gui.prompt, gui.check, gui.line = prompt, check, line
+                return true
             end
-            SC.HiddenSince = nil
-            local tp0, tg0 = check:FindFirstChild("TrapPerfect"), check:FindFirstChild("TrapGoal")
-            if (tp0 and tp0.Visible) or (tg0 and tg0.Visible) then return end -- skill check trap ditangani card TRAP
-            local line = check:FindFirstChild("Line")
-            local goal = check:FindFirstChild("Goal")
-            if not line or not goal then return end
-            local mode = SC.Mode
-            if SC.AutoLegit and SC.Forced then mode = "Legit" end
-            local lr = line.Rotation % 360
-            local gr = goal.Rotation % 360
-            local prev = SC.PrevRot
-            SC.PrevRot = lr
-            if SC.Busy or SC.LastPrompt == check or os.clock() - (SC.LastClickAt or 0) < 0.18 then return end
-
-            local sR = (gr + SC_CENTER - SC_HALF) % 360
-            local eR = (gr + SC_CENTER + SC_HALF) % 360
-            local inWindow = (sR > eR and (lr >= sR or lr <= eR)) or (lr >= sR and lr <= eR)
-            local success = inWindow
-
-            -- Both methods only press while the real indicator is inside the
-            -- visible success window. Never infer success from a frame crossing.
-            -- Instant means immediate input on a valid window, not rotation spoofing.
-
-            if success then
-                SC.Busy = true
-                SC.LastPrompt = check
-                SC.LastClickAt = os.clock()
-                task.spawn(function()
-                    local clicked = false
-                    local okClick, result = pcall(SC_Click)
-                    clicked = okClick and result == true
-                    pcall(function()
-                        if NexXhubState.ReleaseSyntheticInputs then NexXhubState.ReleaseSyntheticInputs() end
-                    end)
-                    if not clicked then
-                        warn("[NexXhub] Skill check input failed; synthetic input released.")
-                    end
-                    task.wait(0.08)
-                    SC.Busy = false
-                end)
-            end
-        end)
-        setConn("Nexx_NuxxSkillCheck", SC.Connection)
-    end
-    local function SC_Stop()
-        if SC.Connection then SC.Connection:Disconnect(); SC.Connection = nil end
-        if SC.Extra then for _, c in ipairs(SC.Extra) do pcall(function() c:Disconnect() end) end; SC.Extra = nil end
-        pcall(function() RS:UnbindFromRenderStep("Nexx_SCSnap") end)
-        SC.Busy = false; SC.Forced = false; SC.HiddenSince = nil; SC.PrevRot = nil; SC.LastPrompt = nil
-        pcall(function()
-            if NexXhubState.ReleaseSyntheticInputs then NexXhubState.ReleaseSyntheticInputs() end
-        end)
+        end
+        return false
     end
 
-    CreateToggle(AutomationSection, "Auto Skill Check", false, function(state)
-        AutoSkill.Active = state
-        SC.Enabled = state and true or false
-        if SC.Enabled then SC_Start() else SC_Stop(); AS_ApplySpeed(false) end
-    end)
-    NexXhubState.CreateDropdown(AutomationSection, "Skillcheck Method", {"Legit", "Instant"}, "Legit", function(v)
-        local m = type(v) == "table" and v[1] or v
-        SC.Mode = (m == "Instant") and "Instant" or "Legit"
-        if SC.Mode ~= "Instant" then SC.Forced = false end
-    end)
-    CreateToggle(AutomationSection, "Legit on KS", false, function(v)
-        SC.AutoLegit = v and true or false
-        if not v then SC.Forced = false end
-    end)
-end
+    local function resetState()
+        st = {}
+        btn = nil
+    end
 
--- Trap skill checks are handled separately from generator skill checks.
-local TrapSkill = { Enabled = false, Mode = "Legit", Busy = false, LastLine = nil, LastPress = 0 }
-setConn("Nexx_AutoTrapSkill", RunService.RenderStepped:Connect(function()
-    if not TrapSkill.Enabled or TrapSkill.Busy then return end
-    for _, guiName in ipairs({"SkillCheckPromptGui", "SkillCheckPromptGui-con"}) do
-        local prompt = PGui2:FindFirstChild(guiName, true)
-        if prompt and prompt.Enabled ~= false then
-            local check = prompt:FindFirstChild("Check", true)
-            if check and check.Visible then
-                local line = check:FindFirstChild("Line", true)
-                local target = check:FindFirstChild("TrapPerfect", true)
-                if not (target and target.Visible) then target = check:FindFirstChild("TrapGoal", true) end
-                if line and target and target.Visible then
-                    local lr, tr = line.Rotation % 360, target.Rotation % 360
-                    -- Never rotate/spoof the live skill-check indicator.
-                    -- Both methods wait for the actual trap success window.
-                    local startAngle, endAngle = (tr + 102) % 360, (tr + 116) % 360
-                    local shouldPress = (startAngle > endAngle and (lr >= startAngle or lr <= endAngle))
-                        or (lr >= startAngle and lr <= endAngle)
-                    TrapSkill.LastLine = lr
-                    if shouldPress and os.clock() - TrapSkill.LastPress > 0.25 then
-                        TrapSkill.Busy = true
-                        TrapSkill.LastPress = os.clock()
-                        task.spawn(function()
-                            pcall(AS_PressSkill)
-                            task.wait(TrapSkill.Mode == "Instant" and 0.35 or 0.08)
-                            TrapSkill.Busy = false
-                            TrapSkill.LastLine = nil
-                        end)
+    local function killerNear()
+        local now = os.clock()
+        if now - ks.t < 0.25 then return ks.near end
+        ks.t = now
+        ks.near = false
+        local me = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if me then
+            for _, pl in ipairs(Players:GetPlayers()) do
+                if pl ~= LocalPlayer and NexXhub_IsKiller(pl) and pl.Character then
+                    local hrp = pl.Character:FindFirstChild("HumanoidRootPart")
+                    if hrp and (hrp.Position - me.Position).Magnitude <= SC_KS_RANGE then
+                        ks.near = true
+                        break
                     end
-                    return
                 end
             end
         end
+        return ks.near
     end
-    TrapSkill.LastLine = nil
-end))
-CreateToggle(TrapSkillSection, "Auto Skill Check Trap", false, function(v)
-    TrapSkill.Enabled = v
-    TrapSkill.LastLine = nil
-    TrapSkill.Busy = false
-end)
-NexXhubState.CreateDropdown(TrapSkillSection, "Trap Skillcheck Method", {"Legit", "Instant"}, TrapSkill.Mode, function(mode)
-    TrapSkill.Mode = mode
-    TrapSkill.LastLine = nil
-end)
+
+    -- ===== ENGINE =====
+    local function onFrame()
+        local genOn, trapOn = SC.Enabled, TrapSkill.Enabled
+        if not (genOn or trapOn) then return end
+        if not resolveGui() then resetState() return end
+        local prompt, check, line = gui.prompt, gui.check, gui.line
+        if (prompt:IsA("ScreenGui") and not prompt.Enabled) or not check.Visible then
+            resetState()
+            return
+        end
+
+        local tp = check:FindFirstChild("TrapPerfect", true)
+        local tg = check:FindFirstChild("TrapGoal", true)
+        local kind, target, mode
+        if (tp and tp.Visible) or (tg and tg.Visible) then
+            if not trapOn then resetState() return end
+            kind, target, mode = "trap", (tp and tp.Visible) and tp or tg, TrapSkill.Mode
+        else
+            if not genOn then resetState() return end
+            kind, target, mode = "gen", check:FindFirstChild("Goal", true), SC.Mode
+        end
+        if not target then return end
+        if SC.AutoLegit and mode == "Instant" and killerNear() then mode = "Legit" end
+
+        local now = os.clock()
+        local lr, tr = line.Rotation % 360, target.Rotation % 360
+
+        -- skill check baru (kind / goal berubah) -> state bersih
+        if st.kind ~= kind or st.goalRot == nil or math.abs(sdelta(st.goalRot, tr)) > 3 then
+            st = { kind = kind, goalRot = tr, fired = false, tries = 0, jit = math.random() * 0.5 - 0.25 }
+            if UIS.TouchEnabled then pcall(SC_FindButton) end -- pre-resolve tombol di luar jalur klik
+        end
+
+        local prevLR, prevT = st.lr, st.t
+        st.lr, st.t = lr, now
+        if not prevLR then return end
+        local dt = now - prevT
+        if dt <= 0 or dt > 0.25 then st.w = nil return end
+        local w = sdelta(prevLR, lr) / dt
+        st.w = st.w and (st.w * 0.5 + w * 0.5) or w
+        st.dt = st.dt and (st.dt * 0.8 + dt * 0.2) or dt
+        if st.fired then return end
+
+        local wa = math.abs(st.w)
+        if wa < 20 then return end
+        local s = st.w > 0 and 1 or -1
+        local cfg = SC_WINDOW[kind]
+        local h = cfg.half
+        local c0 = (tr + cfg.center) % 360
+        -- Legit: sekitar tengah window (jitter kecil). Instant: begitu klik dipastikan mendarat di dalam window (tepi masuk).
+        local off = (mode == "Instant") and (-0.55 * h) or (st.jit * h)   -- offset searah gerak line
+        local aim = (c0 + s * off) % 360
+        local dist = ((aim - lr) * s) % 360                              -- derajat tersisa sampai aim
+        local travel = wa * (math.max(st.dt, dt) + SC_LEAD)              -- derajat yang ditempuh sampai klik diproses
+        local lateTol = h * 0.9 - off                                    -- sudah lewat aim tapi masih di dalam window
+        if dist <= travel or dist >= 360 - lateTol then
+            st.fired = true
+            local mine = st
+            task.spawn(function()
+                local okCall, ok = pcall(SC_Click)
+                if not (okCall and ok) then
+                    mine.tries += 1
+                    mine.fired = mine.tries >= 3
+                end
+            end)
+        end
+    end
+
+    local scWarned = false
+    setConn("Nexx_AutoTrapSkill", nil)
+    setConn("Nexx_NuxxSkillCheck", RS.RenderStepped:Connect(function()
+        local ok, err = pcall(onFrame)
+        if not ok and not scWarned then
+            scWarned = true
+            warn("[NexXhub] Skill check error: " .. tostring(err))
+        end
+    end))
+
+    local function modeOf(v)
+        local m = type(v) == "table" and v[1] or v
+        return (m == "Instant") and "Instant" or "Legit"
+    end
+
+    CreateToggle(AutomationSection, "Auto Skill Check", false, function(state)
+        AutoSkill.Active = state and true or false
+        SC.Enabled = AutoSkill.Active
+        resetState()
+        if not SC.Enabled then
+            AS_ApplySpeed(false)
+            pcall(function()
+                if NexXhubState.ReleaseSyntheticInputs then NexXhubState.ReleaseSyntheticInputs() end
+            end)
+        end
+    end)
+    NexXhubState.CreateDropdown(AutomationSection, "Skillcheck Method", { "Legit", "Instant" }, "Legit", function(v)
+        SC.Mode = modeOf(v)
+        resetState()
+    end)
+    CreateToggle(AutomationSection, "Legit on KS", false, function(v)
+        SC.AutoLegit = v and true or false
+    end)
+
+    CreateToggle(TrapSkillSection, "Auto Skill Check Trap", false, function(v)
+        TrapSkill.Enabled = v and true or false
+        AutoSkill.TrapActive = TrapSkill.Enabled  -- jaga prompt tetap tampil walau Hide Skill UI nyala
+        resetState()
+    end)
+    NexXhubState.CreateDropdown(TrapSkillSection, "Trap Skillcheck Method", { "Legit", "Instant" }, TrapSkill.Mode, function(v)
+        TrapSkill.Mode = modeOf(v)
+        resetState()
+    end)
+end
 
 CreateSlider(AutomationSection, "Skill Check Speed", 1, 1, 1, "x", function()
     -- Locked to server timing; client-only speed edits can desynchronize checks.
