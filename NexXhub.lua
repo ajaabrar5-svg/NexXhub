@@ -20904,6 +20904,7 @@ do
     local configDropdown = nil
     local autoLoadEnabled = false
     local autoLoadPath = ConfigDir .. "/_autoload.json"
+    local autoLoadApplied = false
 
     local function configNotify(message)
         pcall(function()
@@ -20926,7 +20927,7 @@ do
             if ok and type(files) == "table" then
                 for _, filePath in ipairs(files) do
                     local name = tostring(filePath):match("([^/\\]+)%.json$")
-                    if name and name ~= "_autoload" then
+                    if name and name:sub(1, 1) ~= "_" then
                         table.insert(names, name)
                     end
                 end
@@ -21094,12 +21095,89 @@ do
                         task.wait(0.35)
                         local loaded, err = loadConfig(rememberedName, true)
                         if loaded then
+                            autoLoadApplied = true
                             configNotify("Auto loaded: " .. rememberedName)
                         else
                             warn("[NexXhub Config] Auto load failed: " .. tostring(err))
                         end
                     end
                 end
+            end
+        end
+    end)
+
+    -- AUTO SAVE: simpan semua setting otomatis (tiap 3 detik kalau ada yang berubah)
+    -- dan pulihkan saat script dijalankan lagi.
+    local autoSavePath = ConfigDir .. "/_autosave.json"
+    local autoSavePrefPath = ConfigDir .. "/_autosave_pref.json"
+    local autoSaveEnabled = true
+    local autoSaveReady = false
+    local autoSaveLast = nil
+    if type(readfile) == "function" and type(isfile) == "function" and isfile(autoSavePrefPath) then
+        local okPref, rawPref = pcall(readfile, autoSavePrefPath)
+        if okPref and type(rawPref) == "string" then
+            local okDec, pref = pcall(function() return HttpService:JSONDecode(rawPref) end)
+            if okDec and type(pref) == "table" and pref.Enabled == false then autoSaveEnabled = false end
+        end
+    end
+
+    CreateToggle(ConfigSection, "AUTO SAVE", autoSaveEnabled, function(enabled)
+        autoSaveEnabled = enabled == true
+        autoSaveLast = nil
+        ensureConfigDir()
+        if type(writefile) == "function" then
+            local ok, encoded = pcall(function() return HttpService:JSONEncode({Enabled = autoSaveEnabled}) end)
+            if ok then pcall(writefile, autoSavePrefPath, encoded) end
+        else
+            configNotify("Executor tidak mendukung writefile, auto save tidak jalan")
+        end
+    end)
+    UI.makeNote(ConfigSection, "AUTO SAVE menyimpan semua setting otomatis dan memuatnya lagi saat script dijalankan.", 34)
+
+    local autoSaveKey = ctlKey(ConfigSection, "AUTO SAVE")
+    local autoLoadKey = ctlKey(ConfigSection, "AUTO LOAD LAST CONFIG")
+
+    local function restoreAutoSave()
+        if type(readfile) ~= "function" or type(isfile) ~= "function" or not isfile(autoSavePath) then return false end
+        local okRead, raw = pcall(readfile, autoSavePath)
+        if not okRead or type(raw) ~= "string" then return false end
+        local okDecode, snapshot = pcall(function() return HttpService:JSONDecode(raw) end)
+        if not okDecode or type(snapshot) ~= "table" or type(snapshot._controls) ~= "table" then return false end
+        local applied = 0
+        for key, value in pairs(snapshot._controls) do
+            if key ~= autoSaveKey and key ~= autoLoadKey then
+                local control = UI.controls[key]
+                if control and type(control.Set) == "function" then
+                    if pcall(function() control.Set(value, true) end) then applied = applied + 1 end
+                end
+            end
+        end
+        configNotify("Auto save dimuat • " .. applied .. " setting")
+        return true
+    end
+
+    task.spawn(function()
+        task.wait(1.6) -- tunggu semua kontrol selesai dibuat
+        if autoSaveEnabled and not autoLoadApplied then
+            pcall(restoreAutoSave)
+        end
+        task.wait(1.5)
+        autoSaveReady = true
+        while task.wait(3) do
+            if not (gui and gui.Parent) then break end
+            if autoSaveEnabled and autoSaveReady and type(writefile) == "function" then
+                pcall(function()
+                    local snapshot = buildConfigSnapshot()
+                    snapshot._name = "_autosave"
+                    snapshot._controls[autoSaveKey] = nil
+                    snapshot._controls[autoLoadKey] = nil
+                    local signature = HttpService:JSONEncode(snapshot._controls)
+                    if signature ~= autoSaveLast then
+                        ensureConfigDir()
+                        writefile(autoSavePath, HttpService:JSONEncode(snapshot))
+                        autoSaveLast = signature
+                    end
+                end)
             end
         end
     end)
