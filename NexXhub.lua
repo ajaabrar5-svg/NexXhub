@@ -5201,10 +5201,11 @@ do
         local cfg = SC_WINDOW[kind]
         local h = cfg.half
         local c0 = (tr + cfg.center) % 360
-        -- Legit: sekitar tengah zona perfect (jitter kecil). Instant: secepat mungkin, yaitu tepi masuk zona.
-        -- Offset dijepit supaya pendaratan paling awal (aim - 1/2 langkah frame) tidak jatuh sebelum zona (itu pasti gagal).
+        -- Legit hanya menekan di pusat zona putih (bukan tepi/area toleransi).
+        -- Instant menekan secepat mungkin saat memasuki zona putih.
+        -- Offset dijepit supaya prediksi frame tidak mendarat sebelum zona.
         local step = wa * span / (n - 1)                                 -- derajat per frame
-        local off = (mode == "Instant") and (-h + 1) or (st.jit * h)     -- offset searah gerak line
+        local off = (mode == "Instant") and (-h + 1) or 0                -- Legit = pusat putih
         off = math.min(math.max(off, -h + step * 0.5 + 2), h)
         local aim = (c0 + s * off) % 360
         local dist = ((aim - lr) * s) % 360                              -- derajat tersisa sampai aim
@@ -5243,7 +5244,7 @@ do
 
         -- skill check baru (kind / goal berubah) -> state bersih
         if st.kind ~= kind or st.goalRot == nil or math.abs(sdelta(st.goalRot, tr)) > 1.5 then
-            st = { kind = kind, goalRot = tr, fired = false, tries = 0, jit = math.random() * 0.5 - 0.25, hist = {}, u = 0 }
+            st = { kind = kind, goalRot = tr, fired = false, tries = 0, jit = 0, hist = {}, u = 0 }
             if UIS.TouchEnabled then pcall(SC_FindButton) end -- pre-resolve tombol di luar jalur klik
         end
 
