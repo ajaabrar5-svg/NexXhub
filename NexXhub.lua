@@ -3400,6 +3400,37 @@ end
 
 local BodyInfo = setmetatable({}, { __mode = "k" })
 local CardList = {}
+-- NexXhub: Roblox hanya merender sekitar 31 Highlight sekaligus, sisanya tidak tampil.
+-- ESP objek (generator, pallet, hook, window, gate, trap) memakai SelectionBox yang tidak kena batas itu.
+-- Objeknya meniru properti Highlight supaya kode ESP lain tidak perlu diubah.
+do
+    local MAP = {
+        FillColor = "SurfaceColor3", OutlineColor = "Color3",
+        FillTransparency = "SurfaceTransparency", OutlineTransparency = "Transparency",
+        Adornee = "Adornee", Parent = "Parent", Name = "Name",
+    }
+    UI.newBoxHL = function()
+        local sb = Instance.new("SelectionBox")
+        sb.LineThickness = 0.03
+        sb.SurfaceTransparency = 0.7
+        sb.Transparency = 0
+        return setmetatable({}, {
+            __index = function(_, key)
+                if key == "Destroy" then return function() sb:Destroy() end end
+                if key == "Enabled" then return sb.Visible end
+                local prop = MAP[key]
+                if prop then return sb[prop] end
+                return nil
+            end,
+            __newindex = function(_, key, value)
+                if key == "Enabled" then sb.Visible = value and true or false; return end
+                local prop = MAP[key]
+                if prop then sb[prop] = value end
+            end,
+        })
+    end
+end
+
 local function ctlKey(parent, name)
     local bi = BodyInfo[parent]
     local k = (bi and (bi.tab .. "/" .. bi.title .. "/") or "") .. name
@@ -11326,7 +11357,7 @@ xpcall(function()
         if not adornee then return end
         local h = objectHighlights[obj]
         if not h or not h.Parent then
-            h = Instance.new("Highlight")
+            h = UI.newBoxHL()
             h.Name = "__NexXhubObjectOutline"
             h.Adornee = adornee
             h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
@@ -11643,7 +11674,10 @@ xpcall(function()
     local function cacheLever(obj)
         if obj.Name == "ExitLever" then CachedLever[obj] = true end
     end
+    local GateBoxes = setmetatable({}, { __mode = "k" })
     local function clearLever(lever)
+        local box = GateBoxes[lever]
+        if box then pcall(function() box:Destroy() end); GateBoxes[lever] = nil end
         local hl = lever:FindFirstChild("GateHL")
         if hl then hl:Destroy() end
     end
@@ -11662,15 +11696,15 @@ xpcall(function()
         end
     end
     local function ensureHighlight(lever, color)
-        local hl = lever:FindFirstChild("GateHL")
-        if not hl then
-            hl = Instance.new("Highlight")
+        local hl = GateBoxes[lever]
+        if not hl or not hl.Parent then
+            hl = UI.newBoxHL()
             hl.Name = "GateHL"
-            hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
             hl.FillTransparency = 0.5
             hl.OutlineTransparency = 0
             hl.Adornee = lever
             hl.Parent = lever
+            GateBoxes[lever] = hl
         end
         hl.FillColor = color
         hl.OutlineColor = color
@@ -11748,7 +11782,7 @@ xpcall(function()
             ESPObjects[obj].FillTransparency = _G.NexXhubESPTransparency or 0.7
             return
         end
-        local h = Instance.new("Highlight")
+        local h = UI.newBoxHL()
         h.Name = "__NexXhubObjectESP__"
         h.FillColor = color
         h.OutlineColor = color
@@ -11831,7 +11865,7 @@ xpcall(function()
         box.AlwaysOnTop = true
         box.ZIndex = 5
         box.Parent = bottomPart
-        local hl = Instance.new("Highlight")
+        local hl = UI.newBoxHL()
         hl.Name = "GlutoWindowHighlight"
         hl.Adornee = model
         hl.FillColor = COLORS.Window
@@ -11984,7 +12018,7 @@ xpcall(function()
         if (adornee.Position - root.Position).Magnitude > BearTrapESP.MaxDistance then return end
         local h = BearTrapESP.Highlights[obj]
         if not h or not h.Parent then
-            h = Instance.new("Highlight")
+            h = UI.newBoxHL()
             h.Name = "NexXhub_BearTrap_ESP"
             h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
             h.FillTransparency = _G.NexXhubESPTransparency or 0.7
