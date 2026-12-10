@@ -17,16 +17,38 @@ local NexXhubState = getgenv().NexXhubState or {}
 getgenv().NexXhubState = NexXhubState
 NexXhubState.AutoCrouch = NexXhubState.AutoCrouch == true
 
--- Always release only the synthetic inputs used by this script. This prevents
--- a failed/interrupted touch or Space tap from leaving the game input held.
+-- Track synthetic touch coordinates so End is sent at the same point as Begin.
+-- Sending End at (0, 0) can leave a touch pointer stuck on some mobile executors.
+local NexXhubSyntheticTouches = {}
+NexXhubState.BeginSyntheticTouch = function(touchId, x, y)
+    local ok = pcall(function()
+        game:GetService("VirtualInputManager"):SendTouchEvent(
+            touchId, Enum.UserInputState.Begin.Value, x, y
+        )
+    end)
+    if ok then NexXhubSyntheticTouches[touchId] = { x = x, y = y } end
+    return ok
+end
+NexXhubState.EndSyntheticTouch = function(touchId, x, y)
+    local last = NexXhubSyntheticTouches[touchId]
+    x = x or (last and last.x) or 0
+    y = y or (last and last.y) or 0
+    pcall(function()
+        game:GetService("VirtualInputManager"):SendTouchEvent(
+            touchId, Enum.UserInputState.End.Value, x, y
+        )
+    end)
+    NexXhubSyntheticTouches[touchId] = nil
+end
 NexXhubState.ReleaseSyntheticInputs = function()
     pcall(function()
-        local vim = game:GetService("VirtualInputManager")
-        vim:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
-        vim:SendTouchEvent(8830, Enum.UserInputState.End.Value, 0, 0)
-        vim:SendTouchEvent(8822, Enum.UserInputState.End.Value, 0, 0)
+        game:GetService("VirtualInputManager"):SendKeyEvent(false, Enum.KeyCode.Space, false, game)
     end)
+    for _, touchId in ipairs({ 8830, 8822 }) do
+        NexXhubState.EndSyntheticTouch(touchId)
+    end
 end
+pcall(NexXhubState.ReleaseSyntheticInputs)
 
 _G.NexxMotionUpdate = function(tr, pos, now, eng)
     local buf = tr.buf
@@ -178,7 +200,7 @@ do
 
 local Lucide = nil -- Offline UI preview: no remote icon library.
 
-for _, n in ipairs({"ZirthHubUI", "NexXhubUI"}) do
+for _, n in ipairs({"NexXhubUI"}) do
     local old = CoreGui:FindFirstChild(n)
     if old then old:Destroy() end
 end
@@ -4792,13 +4814,22 @@ do
             local sg = btn:FindFirstAncestorOfClass("ScreenGui")
             local inset = (sg and sg.IgnoreGuiInset) and Vector2.zero or GuiService:GetGuiInset()
             local x, y = p.X + sz.X / 2 + inset.X, p.Y + sz.Y / 2 + inset.Y
-            local began = pcall(function()
-                VirtualInputManager:SendTouchEvent(PARRY_TOUCH_ID, Enum.UserInputState.Begin.Value, x, y)
-            end)
-            if began then task.wait(0.02) end
-            pcall(function()
-                VirtualInputManager:SendTouchEvent(PARRY_TOUCH_ID, Enum.UserInputState.End.Value, x, y)
-            end)
+            local began
+            if NexXhubState.BeginSyntheticTouch then
+                began = NexXhubState.BeginSyntheticTouch(PARRY_TOUCH_ID, x, y)
+            else
+                began = pcall(function()
+                    VirtualInputManager:SendTouchEvent(PARRY_TOUCH_ID, Enum.UserInputState.Begin.Value, x, y)
+                end)
+            end
+            if began then task.wait(0.025) end
+            if NexXhubState.EndSyntheticTouch then
+                NexXhubState.EndSyntheticTouch(PARRY_TOUCH_ID, x, y)
+            else
+                pcall(function()
+                    VirtualInputManager:SendTouchEvent(PARRY_TOUCH_ID, Enum.UserInputState.End.Value, x, y)
+                end)
+            end
             return began
         end
         if firesignal and btn:IsA("GuiButton") then
@@ -5126,11 +5157,20 @@ local function AS_PressSkill()
             local ins = GS2:GetGuiInset()
             local x = pos.X + size.X/2 + ins.X
             local y = pos.Y + size.Y/2 + ins.Y
-            local began = pcall(function()
-                VIM2:SendTouchEvent(8822, Enum.UserInputState.Begin.Value, x, y)
-            end)
-            if began then task.wait(0.02) end
-            pcall(function() VIM2:SendTouchEvent(8822, Enum.UserInputState.End.Value, x, y) end)
+            local began
+            if NexXhubState.BeginSyntheticTouch then
+                began = NexXhubState.BeginSyntheticTouch(8822, x, y)
+            else
+                began = pcall(function()
+                    VIM2:SendTouchEvent(8822, Enum.UserInputState.Begin.Value, x, y)
+                end)
+            end
+            if began then task.wait(0.025) end
+            if NexXhubState.EndSyntheticTouch then
+                NexXhubState.EndSyntheticTouch(8822, x, y)
+            else
+                pcall(function() VIM2:SendTouchEvent(8822, Enum.UserInputState.End.Value, x, y) end)
+            end
             pcall(function()
                 if NexXhubState.ReleaseSyntheticInputs then NexXhubState.ReleaseSyntheticInputs() end
             end)
@@ -5226,7 +5266,8 @@ end
 
 local hideApplied = false
 local function AS_HideUI()
-    local hidden = AutoSkill.HideUI and true or false
+    -- Keep the prompt visible to the timing detector while Auto Skill Check is active.
+    local hidden = AutoSkill.HideUI and not AutoSkill.Active
     if not hidden and not hideApplied then return end
     for _, gn in ipairs({"SkillCheckPromptGui","SkillCheckPromptGui-con"}) do
         local root = PGui2:FindFirstChild(gn, true)
@@ -5780,7 +5821,7 @@ do
     local VIM = game:GetService("VirtualInputManager")
     local UIS = game:GetService("UserInputService")
     local RS = game:GetService("RunService")
-    local SC = { Enabled = false, Mode = "Legit", Busy = false, Connection = nil, AutoLegit = false, Forced = false, HiddenSince = nil, PrevRot = nil }
+    local SC = { Enabled = false, Mode = "Legit", Busy = false, Connection = nil, AutoLegit = false, Forced = false, HiddenSince = nil, PrevRot = nil, LastPrompt = nil }
     local SC_TouchID = 8822
     local SC_ActionPath = "Survivor-mob.Controls.action.check"
     local SC_CENTER = 113.00
@@ -5806,7 +5847,17 @@ do
         for seg in string.gmatch(SC_ActionPath, "[^%.]+") do
             current = current and current:FindFirstChild(seg)
         end
-        return current
+        if current and current:IsA("GuiObject") and current.Visible then return current end
+
+        -- Mobile UI hierarchy differs between game versions; search visible check buttons.
+        local mob = pGui:FindFirstChild("Survivor-mob")
+        local controls = mob and mob:FindFirstChild("Controls")
+        local action = controls and controls:FindFirstChild("action")
+        local candidate = action and action:FindFirstChild("check", true)
+        if candidate and candidate:IsA("GuiObject") and candidate.Visible then return candidate end
+        candidate = pGui:FindFirstChild("check", true)
+        if candidate and candidate:IsA("GuiObject") and candidate.Visible then return candidate end
+        return nil
     end
     local function SC_TriggerMobileButton()
         local b = SC_GetActionTarget()
@@ -5814,15 +5865,25 @@ do
             return false
         end
         local p, sz = b.AbsolutePosition, b.AbsoluteSize
-        local i = GuiService:GetGuiInset()
-        local cx, cy = p.X + (sz.X / 2) + i.X, p.Y + (sz.Y / 2) + i.Y
-        local began = pcall(function()
-            VIM:SendTouchEvent(SC_TouchID, Enum.UserInputState.Begin.Value, cx, cy)
-        end)
-        if began then task.wait(0.02) end
-        pcall(function()
-            VIM:SendTouchEvent(SC_TouchID, Enum.UserInputState.End.Value, cx, cy)
-        end)
+        local screenGui = b:FindFirstAncestorOfClass("ScreenGui")
+        local inset = (screenGui and screenGui.IgnoreGuiInset) and Vector2.zero or GuiService:GetGuiInset()
+        local cx, cy = p.X + (sz.X / 2) + inset.X, p.Y + (sz.Y / 2) + inset.Y
+        local began
+        if NexXhubState.BeginSyntheticTouch then
+            began = NexXhubState.BeginSyntheticTouch(SC_TouchID, cx, cy)
+        else
+            began = pcall(function()
+                VIM:SendTouchEvent(SC_TouchID, Enum.UserInputState.Begin.Value, cx, cy)
+            end)
+        end
+        if began then task.wait(0.025) end
+        if NexXhubState.EndSyntheticTouch then
+            NexXhubState.EndSyntheticTouch(SC_TouchID, cx, cy)
+        else
+            pcall(function()
+                VIM:SendTouchEvent(SC_TouchID, Enum.UserInputState.End.Value, cx, cy)
+            end)
+        end
         return began
     end
     local function SC_Click()
@@ -5866,6 +5927,7 @@ do
             if not check or not check.Visible then
                 SC.PrevRot = nil
                 SC.LastClickAt = 0
+                SC.LastPrompt = nil
                 if SC.Forced then
                     local now = os.clock()
                     if not SC.HiddenSince then SC.HiddenSince = now
@@ -5885,11 +5947,16 @@ do
             local gr = goal.Rotation % 360
             local prev = SC.PrevRot
             SC.PrevRot = lr
-            if SC.Busy or os.clock() - (SC.LastClickAt or 0) < 0.45 then return end
+            if SC.Busy or SC.LastPrompt == check or os.clock() - (SC.LastClickAt or 0) < 0.18 then return end
+
             local sR = (gr + SC_CENTER - SC_HALF) % 360
             local eR = (gr + SC_CENTER + SC_HALF) % 360
-            local success = (sR > eR and (lr >= sR or lr <= eR)) or (lr >= sR and lr <= eR)
-            if not success and prev and dt and dt > 0 then
+            local inWindow = (sR > eR and (lr >= sR or lr <= eR)) or (lr >= sR and lr <= eR)
+            local success = inWindow
+
+            -- Legit may account for a frame-step crossing; Instant waits for the
+            -- actual success window instead of spoofing Line.Rotation client-side.
+            if mode == "Legit" and not success and prev and dt and dt > 0 then
                 local step = ((lr - prev + 180) % 360) - 180
                 if math.abs(step) < 120 then
                     local win = (gr + SC_CENTER) % 360
@@ -5898,12 +5965,22 @@ do
                     else success = d <= 0 and d >= step end
                 end
             end
+
             if success then
                 SC.Busy = true
+                SC.LastPrompt = check
                 SC.LastClickAt = os.clock()
                 task.spawn(function()
-                    SC_Click()
-                    task.wait(0.12)
+                    local clicked = false
+                    local okClick, result = pcall(SC_Click)
+                    clicked = okClick and result == true
+                    pcall(function()
+                        if NexXhubState.ReleaseSyntheticInputs then NexXhubState.ReleaseSyntheticInputs() end
+                    end)
+                    if not clicked then
+                        warn("[NexXhub] Skill check input failed; synthetic input released.")
+                    end
+                    task.wait(0.08)
                     SC.Busy = false
                 end)
             end
@@ -5914,7 +5991,10 @@ do
         if SC.Connection then SC.Connection:Disconnect(); SC.Connection = nil end
         if SC.Extra then for _, c in ipairs(SC.Extra) do pcall(function() c:Disconnect() end) end; SC.Extra = nil end
         pcall(function() RS:UnbindFromRenderStep("Nexx_SCSnap") end)
-        SC.Busy = false; SC.Forced = false; SC.HiddenSince = nil; SC.PrevRot = nil
+        SC.Busy = false; SC.Forced = false; SC.HiddenSince = nil; SC.PrevRot = nil; SC.LastPrompt = nil
+        pcall(function()
+            if NexXhubState.ReleaseSyntheticInputs then NexXhubState.ReleaseSyntheticInputs() end
+        end)
     end
 
     CreateToggle(AutomationSection, "Auto Skill Check", false, function(state)
@@ -5983,9 +6063,10 @@ NexXhubState.CreateDropdown(TrapSkillSection, "Trap Skillcheck Method", {"Legit"
     TrapSkill.LastLine = nil
 end)
 
-CreateSlider(AutomationSection, "Skill Check Speed", 0.1, 3, 1, "x", function(v)
-    AutoSkill.Speed = v
-    AutoSkill.SpeedTouched = (v ~= 1)
+CreateSlider(AutomationSection, "Skill Check Speed", 1, 1, 1, "x", function()
+    -- Locked to server timing; client-only speed edits can desynchronize checks.
+    AutoSkill.Speed = 1
+    AutoSkill.SpeedTouched = false
 end, 1)
 
 
