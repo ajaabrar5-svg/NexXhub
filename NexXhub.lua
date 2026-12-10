@@ -5160,17 +5160,9 @@ do
             local inWindow = (sR > eR and (lr >= sR or lr <= eR)) or (lr >= sR and lr <= eR)
             local success = inWindow
 
-            -- Legit may account for a frame-step crossing; Instant waits for the
-            -- actual success window instead of spoofing Line.Rotation client-side.
-            if mode == "Legit" and not success and prev and dt and dt > 0 then
-                local step = ((lr - prev + 180) % 360) - 180
-                if math.abs(step) < 120 then
-                    local win = (gr + SC_CENTER) % 360
-                    local d = ((win - prev + 180) % 360) - 180
-                    if step >= 0 then success = d >= 0 and d <= step
-                    else success = d <= 0 and d >= step end
-                end
-            end
+            -- Both methods only press while the real indicator is inside the
+            -- visible success window. Never infer success from a frame crossing.
+            -- Instant means immediate input on a valid window, not rotation spoofing.
 
             if success then
                 SC.Busy = true
@@ -5233,14 +5225,11 @@ setConn("Nexx_AutoTrapSkill", RunService.RenderStepped:Connect(function()
                 if not (target and target.Visible) then target = check:FindFirstChild("TrapGoal", true) end
                 if line and target and target.Visible then
                     local lr, tr = line.Rotation % 360, target.Rotation % 360
-                    local shouldPress = false
-                    if TrapSkill.Mode == "Instant" then
-                        pcall(function() line.Rotation = target.Rotation + 109 end)
-                        shouldPress = true
-                    else
-                        local startAngle, endAngle = (tr + 102) % 360, (tr + 116) % 360
-                        shouldPress = AS_Crossed(TrapSkill.LastLine, lr, startAngle, endAngle)
-                    end
+                    -- Never rotate/spoof the live skill-check indicator.
+                    -- Both methods wait for the actual trap success window.
+                    local startAngle, endAngle = (tr + 102) % 360, (tr + 116) % 360
+                    local shouldPress = (startAngle > endAngle and (lr >= startAngle or lr <= endAngle))
+                        or (lr >= startAngle and lr <= endAngle)
                     TrapSkill.LastLine = lr
                     if shouldPress and os.clock() - TrapSkill.LastPress > 0.25 then
                         TrapSkill.Busy = true
@@ -14067,7 +14056,8 @@ do
     getgenv().NexXhub_KillerStage3 = State
     State.AntiBlind = State.AntiBlind == true
     State.DestroyPallets = State.DestroyPallets == true
-    State.UnlockCarry = State.UnlockCarry == true
+    -- Keep the game's real carry state intact; spoofing IsCarrying can block hooking.
+    State.UnlockCarry = false
     State.AutoStalk = State.AutoStalk == true
     State.AutoHook = State.AutoHook == true
     State.DropAllPallet = State.DropAllPallet == true
@@ -14156,27 +14146,8 @@ do
         end)
     end
 
-    -- Unlock skill while carrying: original IsCarrying attribute override.
-    local function setupCarryHook()
-        if State.CarryHooked or type(getrawmetatable) ~= "function"
-            or type(newcclosure) ~= "function" or type(getnamecallmethod) ~= "function"
-            or type(checkcaller) ~= "function" then return end
-        local ok, mt = pcall(getrawmetatable, game)
-        if not ok or not mt then return end
-        pcall(function()
-            if setreadonly then setreadonly(mt, false) end
-            local old = mt.__namecall
-            mt.__namecall = newcclosure(function(self, ...)
-                local method = getnamecallmethod()
-                local args = {...}
-                if State.UnlockCarry and not checkcaller() and method == "GetAttribute"
-                    and args[1] == "IsCarrying" then return false end
-                return old(self, ...)
-            end)
-            if setreadonly then setreadonly(mt, true) end
-            State.CarryHooked = true
-        end)
-    end
+    -- Unlock Skill While Carrying was removed because spoofing IsCarrying
+    -- can interfere with the game's normal survivor hook interaction.
 
     -- Masked Power selector and actions use the existing game remote names.
     local maskedPowers = {"Cobra", "Richter", "Brandon", "Rabbit", "Alex", "Tony"}
@@ -14330,12 +14301,6 @@ do
     CreateButton(maskedSection, "Activate Power", function() maskedAction("Activatepower") end)
     CreateButton(maskedSection, "Deactivate Power", function() maskedAction("Deactivatepower") end)
 
-    local carrySection = CreateSection(KillerTab, "UNLOCK SKILL WHILE CARRYING", false)
-    CreateToggle(carrySection, "Unlock Skill While Carrying", State.UnlockCarry, function(value)
-        State.UnlockCarry = value == true
-        if State.UnlockCarry then setupCarryHook() end
-        notify("Unlock Skill While Carrying", State.UnlockCarry and "Enabled" or "Disabled")
-    end)
 
     local abilitySection = CreateSection(KillerTab, "KILLER ABILITIES", false)
     CreateToggle(abilitySection, "Auto Stalk (Myers)", State.AutoStalk, function(value)
