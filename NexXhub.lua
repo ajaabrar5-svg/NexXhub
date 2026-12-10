@@ -14067,7 +14067,8 @@ do
     getgenv().NexXhub_KillerStage3 = State
     State.AntiBlind = State.AntiBlind == true
     State.DestroyPallets = State.DestroyPallets == true
-    State.UnlockCarry = State.UnlockCarry == true
+    -- Keep the game's real carry state intact; spoofing IsCarrying can block hooking.
+    State.UnlockCarry = false
     State.AutoStalk = State.AutoStalk == true
     State.AutoHook = State.AutoHook == true
     State.DropAllPallet = State.DropAllPallet == true
@@ -14156,27 +14157,8 @@ do
         end)
     end
 
-    -- Unlock skill while carrying: original IsCarrying attribute override.
-    local function setupCarryHook()
-        if State.CarryHooked or type(getrawmetatable) ~= "function"
-            or type(newcclosure) ~= "function" or type(getnamecallmethod) ~= "function"
-            or type(checkcaller) ~= "function" then return end
-        local ok, mt = pcall(getrawmetatable, game)
-        if not ok or not mt then return end
-        pcall(function()
-            if setreadonly then setreadonly(mt, false) end
-            local old = mt.__namecall
-            mt.__namecall = newcclosure(function(self, ...)
-                local method = getnamecallmethod()
-                local args = {...}
-                if State.UnlockCarry and not checkcaller() and method == "GetAttribute"
-                    and args[1] == "IsCarrying" then return false end
-                return old(self, ...)
-            end)
-            if setreadonly then setreadonly(mt, true) end
-            State.CarryHooked = true
-        end)
-    end
+    -- Unlock Skill While Carrying was removed because spoofing IsCarrying
+    -- can interfere with the game's normal survivor hook interaction.
 
     -- Masked Power selector and actions use the existing game remote names.
     local maskedPowers = {"Cobra", "Richter", "Brandon", "Rabbit", "Alex", "Tony"}
@@ -14330,12 +14312,6 @@ do
     CreateButton(maskedSection, "Activate Power", function() maskedAction("Activatepower") end)
     CreateButton(maskedSection, "Deactivate Power", function() maskedAction("Deactivatepower") end)
 
-    local carrySection = CreateSection(KillerTab, "UNLOCK SKILL WHILE CARRYING", false)
-    CreateToggle(carrySection, "Unlock Skill While Carrying", State.UnlockCarry, function(value)
-        State.UnlockCarry = value == true
-        if State.UnlockCarry then setupCarryHook() end
-        notify("Unlock Skill While Carrying", State.UnlockCarry and "Enabled" or "Disabled")
-    end)
 
     local abilitySection = CreateSection(KillerTab, "KILLER ABILITIES", false)
     CreateToggle(abilitySection, "Auto Stalk (Myers)", State.AutoStalk, function(value)
