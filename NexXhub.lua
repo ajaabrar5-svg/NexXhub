@@ -3404,34 +3404,94 @@ end
 local BodyInfo = setmetatable({}, { __mode = "k" })
 local CardList = {}
 -- NexXhub: Roblox hanya merender sekitar 31 Highlight sekaligus, sisanya tidak tampil.
--- ESP objek (generator, pallet, hook, window, gate, trap) memakai SelectionBox yang tidak kena batas itu.
+-- ESP objek memakai gabungan: objek TERDEKAT (maks HL_BUDGET) pakai Highlight berbentuk asli,
+-- sisanya otomatis pakai SelectionBox (kotak) supaya semua objek tetap kelihatan.
 -- Objeknya meniru properti Highlight supaya kode ESP lain tidak perlu diubah.
 do
-    local MAP = {
-        FillColor = "SurfaceColor3", OutlineColor = "Color3",
-        FillTransparency = "SurfaceTransparency", OutlineTransparency = "Transparency",
-        Adornee = "Adornee", Parent = "Parent", Name = "Name",
-    }
+    local HL_BUDGET = 20
+    local live = setmetatable({}, { __mode = "k" })
     UI.newBoxHL = function()
+        local hl = Instance.new("Highlight")
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.Enabled = false
         local sb = Instance.new("SelectionBox")
         sb.LineThickness = 0.03
         sb.SurfaceTransparency = 0.7
         sb.Transparency = 0
-        return setmetatable({}, {
+        sb.Visible = false
+        local st = { Enabled = true, mode = "box", adornee = nil }
+        local function refresh()
+            local useHl = st.Enabled and st.mode == "hl"
+            hl.Enabled = useHl
+            sb.Visible = st.Enabled and not useHl
+        end
+        st.refresh = refresh
+        local proxy = {}
+        live[proxy] = st
+        refresh() -- awalnya kotak tampil, manager menaikkan yang terdekat jadi Highlight
+        local setters = {
+            FillColor = function(v) hl.FillColor = v; sb.SurfaceColor3 = v end,
+            OutlineColor = function(v) hl.OutlineColor = v; sb.Color3 = v end,
+            FillTransparency = function(v) hl.FillTransparency = v; sb.SurfaceTransparency = v end,
+            OutlineTransparency = function(v) hl.OutlineTransparency = v; sb.Transparency = v end,
+            Adornee = function(v) st.adornee = v; hl.Adornee = v; sb.Adornee = v end,
+            Parent = function(v) hl.Parent = v; sb.Parent = v end,
+            Name = function(v) hl.Name = v; sb.Name = v end,
+            Enabled = function(v) st.Enabled = v and true or false; refresh() end,
+        }
+        return setmetatable(proxy, {
             __index = function(_, key)
-                if key == "Destroy" then return function() sb:Destroy() end end
-                if key == "Enabled" then return sb.Visible end
-                local prop = MAP[key]
-                if prop then return sb[prop] end
+                if key == "Destroy" then
+                    return function()
+                        live[proxy] = nil
+                        pcall(function() hl:Destroy() end)
+                        pcall(function() sb:Destroy() end)
+                    end
+                end
+                if key == "Enabled" then return st.Enabled end
+                if key == "Parent" then return sb.Parent end
+                if key == "Adornee" then return st.adornee end
+                if key == "FillTransparency" then return hl.FillTransparency end
+                if key == "FillColor" then return hl.FillColor end
                 return nil
             end,
             __newindex = function(_, key, value)
-                if key == "Enabled" then sb.Visible = value and true or false; return end
-                local prop = MAP[key]
-                if prop then sb[prop] = value end
+                local set = setters[key]
+                if set then set(value) end
             end,
         })
     end
+    task.spawn(function()
+        while task.wait(0.4) do
+            if not (UI.gui and UI.gui.Parent) then break end
+            local cam = workspace.CurrentCamera
+            if cam then
+                local origin = cam.CFrame.Position
+                local list = {}
+                for _, st in pairs(live) do
+                    local a = st.adornee
+                    if st.Enabled and a and a.Parent then
+                        local pos
+                        if a:IsA("Model") then
+                            local ok, cf = pcall(a.GetPivot, a)
+                            if ok then pos = cf.Position end
+                        elseif a:IsA("BasePart") then
+                            pos = a.Position
+                        end
+                        if pos then list[#list + 1] = { st, (pos - origin).Magnitude } end
+                    end
+                end
+                table.sort(list, function(x, y) return x[2] < y[2] end)
+                for i, e in ipairs(list) do
+                    local mode = i <= HL_BUDGET and "hl" or "box"
+                    if e[1].mode ~= mode then
+                        e[1].mode = mode
+                        e[1].refresh()
+                    end
+                end
+            end
+        end
+    end)
 end
 
 local function ctlKey(parent, name)
