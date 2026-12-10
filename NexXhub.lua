@@ -5,7 +5,6 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local SoundService = game:GetService("SoundService")
 local Lighting = game:GetService("Lighting")
 local HttpService = game:GetService("HttpService")
 local MarketplaceService = game:GetService("MarketplaceService")
@@ -249,7 +248,7 @@ local ASSETS = {
     FloatLogoId = "",
 
     BackgroundId = "rbxassetid://100059826386314",
-    BackgroundTransparency = 0,
+    BackgroundTransparency = 0.88,
 }
 
 local Callbacks = {}
@@ -356,8 +355,8 @@ end
 
 local LogoImage = resolveAsset(ASSETS.LogoId, ASSETS.LogoFile)
 
--- Background is intentionally disabled in the UI-only build.
-local BackgroundImage = nil
+-- Use the NexXhub logo as a subtle UI background watermark.
+local BackgroundImage = resolveAsset(LOGO_ID)
 
 local function addIcon(parent, iconName, size, color, position, anchor)
     size = size or 22
@@ -380,7 +379,7 @@ local function addIcon(parent, iconName, size, color, position, anchor)
     end
 
     local glyphs = {
-        info = "i", music = "♪", users = "♙", skull = "☠", eye = "◉", settings = "⚙",
+        info = "i", users = "♙", skull = "☠", eye = "◉", settings = "⚙",
         search = "⌕", x = "×", minus = "−", crown = "♛", home = "⌂",
         zap = "ϟ", shield = "◇", sparkles = "✦", crosshair = "⊙", wrench = "⌁",
         globe = "◎", user = "♙", save = "▣", ["chevron-down"] = "⌄", ["eye-off"] = "◉",
@@ -3130,18 +3129,12 @@ addPlace(P("ESP", "OBJECT ESP", { "OBJECT ESP" }))
 addPlace(P("ESP", "INFORMATION", { "KILLER CD HUD", "NEXT MAP", "NEXT KILLER", "KILLER PERKS", "SPECTATOR COUNTER" }))
 addPlace(P("ESP", "INFORMATION", { "STUN INDICATOR" }))
 addPlace(P("ESP", "HIT AREA", { "HIT AREA" }))
-addPlace(P("Music", "MUSIC LIBRARY", { "MUSIC LIBRARY" }))
-addPlace(P("Music", "CUSTOM SOUND ID", { "CUSTOM SOUND ID" }))
-addPlace(P("Music", "PLAYBACK", { "PLAYBACK" }))
-addPlace(P("Music", "SOUND SETTINGS", { "SOUND SETTINGS" }))
-addPlace(P("Music", "MINI MUSIC PLAYER", { "MINI MUSIC PLAYER" }))
 
 -- Tab NexXhub
 UI.pages.Main = Z.Tab("Main", "home", "Movement, camera, world & avatar")
 UI.pages.Survivor = Z.Tab("Survivor", "users", "Parry, aim, skill check & survival")
 UI.pages.Killer = Z.Tab("Killer", "skull", "Killer combat & silent aim")
 UI.pages.ESP = Z.Tab("ESP", "eye", "Player, object & info overlays")
-UI.pages.Music = Z.Tab("Music", "music", "Music library & player")
 UI.pages.Settings = Z.Tab("Settings", "settings", "Config, interface & info")
 
 local MergedBodies = {}
@@ -3283,825 +3276,6 @@ end
 UI.makeToggle, UI.makeSlider, UI.makeButton = nil, nil, nil
 
 
-
---====================================================--
--- MUSIC TAB — NexXhub music library + compact player
--- NexXhub song library and player features; uses the native NexXhub interface.
---====================================================--
-local MusicSongs = {
-    {id = "123887033390123", title = "Kukira Masih Cinta"},
-    {id = "86917170271693", title = "Faded x anh dang noi dau"},
-    {id = "102964109340239", title = "Berdua Melulu"},
-    {id = "139833412213420", title = "Tak Semudah Hompimpa x Kutetap Menanti"},
-    {id = "128862178764436", title = "Tergila (Djemuur Remix)"},
-    {id = "135709357945929", title = "Bahagia Lagi x Jangan Paksa Rindu"},
-    {id = "101985596918228", title = "One"},
-    {id = "78520199502339", title = "Two"},
-    {id = "78253224480952", title = "Three"},
-    {id = "136949217768985", title = "Four"},
-    {id = "92143860315842", title = "Five"},
-    {id = "96568301359656", title = "Six"},
-    {id = "96053601899287", title = "Seven"},
-    {id = "116537762304510", title = "Eight"},
-    {id = "111775377151665", title = "Nine"},
-    {id = "131317416582166", title = "Ten"},
-    {id = "107569604895628", title = "Eleven"},
-    {id = "80210594606101", title = "Danza Kuduro"},
-    {id = "135887188304832", title = "Ada Yang Tumbang Jos Jis"},
-    {id = "105372329671874", title = "Million Stars Asoy"},
-    {id = "79296696808534", title = "My Lope Lope (Speed Up)"},
-    {id = "70578919220987", title = "My Lope Lope (Andri Poter)"},
-    {id = "89338419772018", title = "Habibi Ishqi"},
-    {id = "93652038633690", title = "Santai Dulu"},
-    {id = "124582101215124", title = "DJ Akimilaku Im Back"},
-    {id = "121304834713825", title = "Dangdut Week Sebelas"},
-    {id = "102944382854479", title = "Lagu Misterius"},
-    {id = "126810420971446", title = "Anak Kota"},
-    {id = "94299109467073", title = "Cinderella Jedag Jedug"},
-    {id = "83463789936127", title = "Lagu Jawa (Kowe Siji)"},
-    {id = "771523191444498", title = "Cintaku Ini Istimewa"},
-    {id = "86422417888834", title = "Kini Tinggal Kenangan"},
-    {id = "70868757792328", title = "Mashup Dora Dora (Funky RMX)"},
-    {id = "128071048140468", title = "Always Loving You"},
-    {id = "136239433509180", title = "Mysterious Girl (Funky RMX)"},
-    {id = "101280279977761", title = "Kini Kita Pe Kisah"},
-    {id = "117080961502380", title = "DJ Music Dubstep x Bangun Tidur Selfie"},
-    {id = "110337096446518", title = "DJ Onia"},
-    {id = "108556908140218", title = "Who Am I"},
-    {id = "95163564243987", title = "Never Stop (DJ WHO x Mokyy)"},
-    {id = "99445078556609", title = "Hope"},
-    {id = "132575056090579", title = "Heroes"},
-    {id = "124662835711453", title = "Where Do We Begin x An Angel's Love"},
-    {id = "91303938501044", title = "AKIMILAKU PUNYA ISTRI TIGA"},
-    {id = "120983443791226", title = "Rasah Bali"},
-    {id = "92799532573184", title = "Runkat"},
-    {id = "117224072066843", title = "Negoro Angin"},
-    {id = "115035906821398", title = "Sinarengan"},
-    {id = "120786497356440", title = "Pamit Ning Ati"},
-    {id = "79151027570609", title = "Urip Iku Mlaku"},
-    {id = "70962526173357", title = "Lintang Nyekseni"},
-    {id = "135480789776959", title = "Udang Ning Atiku"},
-    {id = "121796353758342", title = "Sepi Tanpo Siramu"},
-    {id = "85537520513989", title = "Tresno Kinaryo Kangen"},
-    {id = "71152710717244", title = "Tresnoku Selawase"},
-    {id = "74761962675895", title = "Saiki"},
-    {id = "134246452602760", title = "Tembang Kanggo Siramu"},
-    {id = "121335955905892", title = "Ora Butoh Siramu"},
-    {id = "110496212005473", title = "Tau Dadi Padhange Dalam"},
-    {id = "77330130829762", title = "Nerusake Uripku"},
-    {id = "100800381563349", title = "Mboyak"},
-    {id = "110965259723757", title = "Kowe Ning Endi"},
-    {id = "79929910199476", title = "Los Ora Rewel"},
-    {id = "100644156519402", title = "Oalah Wong Kere"},
-    {id = "116255319981650", title = "Jamilah Itu Bukan Anunya Aisyah"},
-    {id = "138061809475625", title = "Jomblo Happy (Elsy - How Jomblo?)"},
-    {id = "86862275991928", title = "Geleng Geleng"},
-    {id = "125251080477114", title = "Kondang Nyeni (Pelik Pungki)"},
-    {id = "83754315703513", title = "Sedia Aku Sebelum Hujan (Jazz Version)"},
-    {id = "124844852560730", title = "Beauty And A Beat (Justin Bieber)"},
-    {id = "71081898119547", title = "Alone (Marshmello)"},
-    {id = "108835934597498", title = "Jena Jena (Oncom Gondrong)"},
-    {id = "121007588302750", title = "CallFCT | ECP 1"},
-    {id = "87655416274011", title = "DJ Kumenantimu Saban Waktu"},
-    {id = "73831022294492", title = "Valderanaa | Nean Heart"},
-    {id = "104997442302161", title = "DJ Ladom Ladom Menan"},
-    {id = "111727971797221", title = "Dil ko Kaise Samjhaayein"},
-    {id = "99958133967539", title = "Jika Hatimu Terbuka"},
-    {id = "71278718327554", title = "Padam (DJemuur)"},
-    {id = "83610443399546", title = "An Angel's Love"},
-    {id = "78232989299593", title = "Papa Pulang Mama Goyang"},
-    {id = "133193396302237", title = "That Should Be Me"},
-    {id = "79902843921518", title = "Selamat Tinggal (Virgoun)"},
-    {id = "1844008189", title = "DJ Turn The Music Up"},
-    {id = "110655017987589", title = "ZKOXGH1"},
-    {id = "132871226683154", title = "Salting Mengkane"},
-    {id = "95910576883831", title = "Damme | Pray For Kalimantan"},
-    {id = "111869264914484", title = "Gerimis Di Pelantaran"},
-    {id = "124994794838360", title = "Padamu Sepi"},
-    {id = "16662832435", title = "Wahra Paca"},
-    {id = "78859797813378", title = "Senggol Dong"},
-    {id = "91089804280618", title = "Suka Suka Bahagia"},
-    {id = "110919391228823", title = "Low Cortisol"},
-    {id = "122827602727670", title = "Setiap Tantangan"},
-    {id = "100991657598498", title = "Batte Forte"},
-    {id = "129700548831112", title = "Tenxi HTS"},
-    {id = "101580869706585", title = "Sedih"},
-    {id = "70614011662651", title = "Pura Pura Tak Tahu"},
-    {id = "89610760702249", title = "Streo Love"},
-    {id = "93596344950405", title = "Kau Di Hatiku"},
-    {id = "135357032110162", title = "Armada"},
-    {id = "104207837699519", title = "DJ Tabole Bale"},
-    {id = "139694597836683", title = "Rahasia Hati"},
-    {id = "85936017588280", title = "BBHC Hardcore"},
-    {id = "110839312239968", title = "Jealousy Setuyilu"},
-    {id = "136842585273816", title = "Nanana Menissu"},
-    {id = "126810420971446", title = "Anak Kampung"},
-    {id = "118362297271903", title = "Black Hole"},
-    {id = "112447571198662", title = "Menungso Oratoto"},
-    {id = "121621468837938", title = "Janda Bodong"},
-    {id = "132497938577328", title = "Ade Su Nikah"},
-    {id = "82268015602309", title = "Thailand Style"},
-    {id = "88530410077744", title = "Berdua Lebih Baik"},
-    {id = "73567175937757", title = "Bukan Siapa Siapa"},
-    {id = "94809972345878", title = "DJ Mix Kane"},
-    {id = "122084395776372", title = "Sesi Potret"},
-    {id = "70780471034312", title = "My Mine Gueh"},
-    {id = "140193000855959", title = "MixTape - Hilang Semua Janji"},
-    {id = "75309299876704", title = "Sejak Aku Jatuh Cinta Padamu (Remake)"},
-    {id = "75364307169277", title = "Gleer Bervitamin"},
-    {id = "112643010224746", title = "Kasih Tau Mama Bkb"},
-    {id = "127796757768281", title = "Natraa l AlahsiaSPY 1"},
-    {id = "117924825345126", title = "Mas Pelik Suka Tobrut"},
-    {id = "94074210849011", title = "As If Its Your Last"},
-    {id = "114890750688823", title = "Terdiam Sepi"},
-    {id = "79821601944451", title = "Abang Pilih Yang Mana"},
-    {id = "77806845871903", title = "Ay"},
-    {id = "128259754377999", title = "Ku Tetap Sayang"},
-    {id = "79158835442971", title = "Pacar Impian (Hijau Daun)"},
-    {id = "98436660793895", title = "Meski Kau Bahagia"},
-    {id = "112021392466036", title = "Ilusi Tak Bertepi (Hijau Daun)"},
-    {id = "113639353301886", title = "Sesuatu Yang Sempurna"},
-    {id = "116986630959929", title = "Sakit Tapi Ku Rindu"},
-    {id = "76769189002980", title = "Kau Nyawaku"},
-    {id = "127815872735971", title = "Cinta Dalam Ilusi"},
-    {id = "102485417887618", title = "D'masiv Cinta Ini Mem..."},
-    {id = "81413479475955", title = "Wanna Wait (JJ Hipdut Remix)"},
-    {id = "127259463798784", title = "Farhat Liqyak"},
-    {id = "98915015116851", title = "Jangan Gila (DJ Kai)"},
-    {id = "116222126993808", title = "Stingky - Mungkinkah"},
-    {id = "92260587863977", title = "Kocel | NGAPAIN REPOT x Balinese"},
-    {id = "72261803135473", title = "AYNA n RIKU | GELENG JAMET ABADI"},
-    {id = "76812909425234", title = "Oleng Kiri Kanan Asik"},
-    {id = "137224054872014", title = "Rindu Serindu Rindunya (Acoustic)"},
-    {id = "88084542595291", title = "Mardua Holong"},
-    {id = "118015329089207", title = "Onty Onty"},
-    {id = "74420605236066", title = "DJ Titut"},
-    {id = "10370648854661", title = "Sunset in September"},
-    {id = "8572430013955", title = "Beauty and the Beat"},
-    {id = "86316862829978", title = "Dear God"},
-    {id = "107082200998987", title = "Kangen Band"},
-    {id = "91508586586816", title = "Passacaglia"},
-    {id = "105027229772988", title = "Mantan Minta Balik"},
-    {id = "131349024936829", title = "Hanya Mimpi"},
-    {id = "139413752809835", title = "Di Cari Onty Onty"},
-    {id = "120020130234541", title = "Old Fibes"},
-    {id = "136298946425465", title = "Kicau Mania"},
-    {id = "132933526380611", title = "Rama Kaki Patah"},
-    {id = "105763776719810", title = "Potong Bebek Kane"},
-    {id = "93838483947219", title = "Gucci x Linting"},
-    {id = "131738149206785", title = "Luz Roja"},
-    {id = "133907735451392", title = "Om Telolet Om"},
-    {id = "73337743865439", title = "Bertemu Sempurna"},
-    {id = "88298140757535", title = "Walading"},
-    {id = "138706512017388", title = "Lingkar Janji"},
-    {id = "81721947434460", title = "Bukan Waktunya"},
-    {id = "78052967336602", title = "DJ DMD"},
-    {id = "128980917495390", title = "Amnesia"},
-    {id = "115168486094850", title = "Mala Mia"},
-    {id = "129210850162895", title = "Mainanmu"},
-}
-
-local MusicState = {
-    Sound = nil,
-    SelectedTrack = "Kukira Masih Cinta",
-    CurrentTrack = "Kukira Masih Cinta",
-    CustomId = "",
-    Volume = 2,
-    Looped = false,
-    AutoNext = true,
-    MiniEnabled = false,
-    MiniGui = nil,
-    MiniFrame = nil,
-    MiniTrackLabel = nil,
-    MiniTimeLabel = nil,
-    MiniProgress = nil,
-    MiniPlayButton = nil,
-    MiniEqBars = {},
-    MiniExpanded = true,
-    MiniConnections = {},
-    MiniPosition = UDim2.new(0, 12, 0, 12),
-    IsPlaying = false,
-    IsPaused = false,
-}
-
-local MusicByName = {}
-local MusicNames = {}
-for _, track in ipairs(MusicSongs) do
-    MusicByName[track.title] = "rbxassetid://" .. track.id
-    table.insert(MusicNames, track.title)
-end
-
--- Replace only this hub's previous Sound instance.
-pcall(function()
-    local old = SoundService:FindFirstChild("NexXhubMusicPlayerSound")
-    if old then old:Stop(); old:Destroy() end
-end)
-pcall(function()
-    local parent = ScreenGui and ScreenGui.Parent
-    local oldMini = parent and parent:FindFirstChild("NexXhubMusicMini")
-    if oldMini then oldMini:Destroy() end
-end)
-local musicSound = Instance.new("Sound")
-musicSound.Name = "NexXhubMusicPlayerSound"
-musicSound.Volume = MusicState.Volume
-musicSound.Looped = MusicState.Looped
-musicSound.Parent = SoundService
-MusicState.Sound = musicSound
-
-local function musicNotify(message)
-    if UI and UI.toast then
-        pcall(UI.toast, "Music: " .. tostring(message))
-    end
-end
-
-local function musicUpdateMini()
-    local gui = MusicState.MiniGui
-    if not gui or not gui.Parent then return end
-    if MusicState.MiniTrackLabel then
-        MusicState.MiniTrackLabel.Text = MusicState.CurrentTrack or "No track playing"
-    end
-    if MusicState.MiniPlayButton then
-        MusicState.MiniPlayButton.Text = (MusicState.IsPlaying and not MusicState.IsPaused) and "Ⅱ" or "▶"
-    end
-end
-
-local function musicPlay(soundId, trackName)
-    local cleanId = tostring(soundId or ""):gsub("rbxassetid://", ""):gsub("%D", "")
-    if cleanId == "" then musicNotify("Sound ID tidak valid"); return false end
-    local snd = MusicState.Sound
-    if not snd or not snd.Parent then
-        snd = Instance.new("Sound")
-        snd.Name = "NexXhubMusicPlayerSound"
-        snd.Parent = SoundService
-        MusicState.Sound = snd
-    end
-    pcall(function() snd:Stop() end)
-    snd.SoundId = "rbxassetid://" .. cleanId
-    snd.TimePosition = 0
-    snd.Volume = MusicState.Volume
-    snd.Looped = MusicState.Looped
-    local ok, err = pcall(function() snd:Play() end)
-    if not ok then
-        MusicState.IsPlaying = false
-        MusicState.IsPaused = false
-        musicNotify("Play error: " .. tostring(err))
-        musicUpdateMini()
-        return false
-    end
-    MusicState.CurrentTrack = trackName or ("Custom: " .. cleanId)
-    MusicState.IsPlaying = true
-    MusicState.IsPaused = false
-    musicUpdateMini()
-    return true
-end
-
-local function musicRandom(excludeCurrent)
-    local choices = {}
-    for _, track in ipairs(MusicSongs) do
-        if not excludeCurrent or track.title ~= MusicState.CurrentTrack then
-            table.insert(choices, track)
-        end
-    end
-    if #choices == 0 then return end
-    local pick = choices[math.random(1, #choices)]
-    musicPlay(MusicByName[pick.title], pick.title)
-end
-
-local function musicPause()
-    if MusicState.Sound and MusicState.IsPlaying and not MusicState.IsPaused then
-        pcall(function() MusicState.Sound:Pause() end)
-        MusicState.IsPaused = true
-        musicUpdateMini()
-    end
-end
-
-local function musicResume()
-    if MusicState.Sound and MusicState.IsPaused then
-        local ok = pcall(function() MusicState.Sound:Resume() end)
-        if ok then MusicState.IsPaused = false; MusicState.IsPlaying = true end
-        musicUpdateMini()
-    end
-end
-
-local function musicStop()
-    if MusicState.Sound then pcall(function() MusicState.Sound:Stop(); MusicState.Sound.TimePosition = 0 end) end
-    MusicState.IsPlaying = false
-    MusicState.IsPaused = false
-    musicUpdateMini()
-end
-
-musicSound.Ended:Connect(function()
-    MusicState.IsPlaying = false
-    MusicState.IsPaused = false
-    if MusicState.AutoNext and not MusicState.Looped then
-        musicRandom(true)
-    else
-        musicUpdateMini()
-    end
-end)
-
-local function musicFormatTime(seconds)
-    seconds = tonumber(seconds) or 0
-    return string.format("%d:%02d", math.floor(seconds / 60), math.floor(seconds % 60))
-end
-
-local function musicDisconnectMini()
-    for _, connection in ipairs(MusicState.MiniConnections) do
-        pcall(function() connection:Disconnect() end)
-    end
-    table.clear(MusicState.MiniConnections)
-end
-
-local function musicBuildMini()
-    MusicState.MiniExpanded = true
-    if MusicState.MiniGui and MusicState.MiniGui.Parent then
-        MusicState.MiniGui.Enabled = true
-        musicUpdateMini()
-        return
-    end
-    local parent = ScreenGui and ScreenGui.Parent
-    if not parent then parent = LocalPlayer:WaitForChild("PlayerGui") end
-    local old = parent:FindFirstChild("NexXhubMusicMini")
-    if old then old:Destroy() end
-
-    local gui = Instance.new("ScreenGui")
-    gui.Name = "NexXhubMusicMini"
-    gui.ResetOnSpawn = false
-    gui.IgnoreGuiInset = true
-    gui.DisplayOrder = 250
-    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    gui.Parent = parent
-    MusicState.MiniGui = gui
-
-    -- Keep the original compact mini-player footprint.
-    local frame = Instance.new("Frame")
-    frame.Name = "MainFrame"
-    frame.Size = UDim2.fromOffset(320, 145)
-    frame.Position = UDim2.new(
-        MusicState.MiniPosition.X.Scale, MusicState.MiniPosition.X.Offset,
-        MusicState.MiniPosition.Y.Scale, MusicState.MiniPosition.Y.Offset - 10
-    )
-    frame.BackgroundColor3 = Color3.fromRGB(13, 13, 22)
-    frame.BackgroundTransparency = 0.30
-    frame.BorderSizePixel = 0
-    frame.Active = true
-    frame.ClipsDescendants = true
-    frame.Parent = gui
-    MusicState.MiniFrame = frame
-
-    local background = Instance.new("ImageLabel")
-    background.Name = "MiniMusicBackground"
-    background.Size = UDim2.fromScale(1, 1)
-    background.BackgroundTransparency = 1
-    background.Image = "rbxassetid://102799496393192"
-    background.ScaleType = Enum.ScaleType.Crop
-    background.ImageTransparency = 0.44
-    background.ZIndex = 0
-    background.Parent = frame
-    local backgroundSync = _G.NexXhubBackgroundSync
-    if type(backgroundSync) == "table" then
-        -- Register the live Mini Music banner so every later Apply/Reset updates it.
-        backgroundSync.MiniBackground = background
-        backgroundSync.MiniOriginal = "rbxassetid://102799496393192"
-
-        -- Also inherit the currently selected background when Mini Music is
-        -- created after the user has already applied a gallery image.
-        local appliedImage = backgroundSync.AppliedImage
-        if type(appliedImage) == "string" and appliedImage ~= "" then
-            pcall(function() background.Image = appliedImage end)
-        else
-            pcall(function() background.Image = backgroundSync.MiniOriginal end)
-        end
-        pcall(function()
-            local visibility = math.clamp(tonumber(backgroundSync.Visibility) or 500, 0, 500)
-            background.ImageTransparency = 1 - visibility / 500
-        end)
-    end
-    local bgCorner = Instance.new("UICorner")
-    bgCorner.CornerRadius = UDim.new(0, 20)
-    bgCorner.Parent = background
-
-    local tint = Instance.new("Frame")
-    tint.Size = UDim2.fromScale(1, 1)
-    tint.BackgroundColor3 = Color3.fromRGB(8, 12, 28)
-    tint.BackgroundTransparency = 0.62
-    tint.BorderSizePixel = 0
-    tint.ZIndex = 0
-    tint.Parent = frame
-    local tintCorner = Instance.new("UICorner")
-    tintCorner.CornerRadius = UDim.new(0, 20)
-    tintCorner.Parent = tint
-
-    -- Mini Music gets its own matching shimmer sweep, above the artwork tint
-    -- and below the player controls (which use ZIndex 2 and 3).
-    local miniShimmer = Instance.new("Frame")
-    miniShimmer.Name = "NexXhubMiniMusicShimmer"
-    miniShimmer.Size = UDim2.fromScale(1, 1)
-    miniShimmer.Position = UDim2.fromScale(0, 0)
-    miniShimmer.BackgroundColor3 = Color3.fromRGB(185, 220, 255)
-    miniShimmer.BackgroundTransparency = 0
-    miniShimmer.BorderSizePixel = 0
-    miniShimmer.Active = false
-    miniShimmer.Selectable = false
-    miniShimmer.ZIndex = 1
-    miniShimmer.Parent = frame
-    miniShimmer.ClipsDescendants = true
-    local miniShimmerCorner = Instance.new("UICorner")
-    miniShimmerCorner.CornerRadius = UDim.new(0, 20)
-    miniShimmerCorner.Parent = miniShimmer
-    local miniShimmerGradient = Instance.new("UIGradient")
-    miniShimmerGradient.Name = "NexXhubMiniMusicShimmerGradient"
-    miniShimmerGradient.Rotation = 18
-    miniShimmerGradient.Transparency = NumberSequence.new({
-        NumberSequenceKeypoint.new(0.00, 1.00),
-        NumberSequenceKeypoint.new(0.43, 1.00),
-        NumberSequenceKeypoint.new(0.50, 0.78),
-        NumberSequenceKeypoint.new(0.57, 1.00),
-        NumberSequenceKeypoint.new(1.00, 1.00),
-    })
-    miniShimmerGradient.Offset = Vector2.new(-1.25, 0)
-    miniShimmerGradient.Parent = miniShimmer
-    TweenService:Create(miniShimmerGradient,
-        TweenInfo.new(3.0, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1, false, 1.0),
-        { Offset = Vector2.new(1.25, 0) }
-    ):Play()
-
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 20)
-    corner.Parent = frame
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(82, 128, 255)
-    stroke.Transparency = 0.14
-    stroke.Thickness = 1
-    stroke.Parent = frame
-
-    local cover = Instance.new("ImageLabel")
-    cover.Name = "AlbumArt"
-    cover.Position = UDim2.fromOffset(10, 30)
-    cover.Size = UDim2.fromOffset(78, 78)
-    cover.BackgroundColor3 = Color3.fromRGB(30, 30, 42)
-    cover.Image = "rbxassetid://102799496393192"
-    cover.ScaleType = Enum.ScaleType.Crop
-    cover.ZIndex = 2
-    cover.Parent = frame
-
-    -- Album artwork follows the selected custom background as well.
-    -- Keep its own original image so Reset restores the default cover.
-    local miniBackgroundSync = _G.NexXhubBackgroundSync
-    if type(miniBackgroundSync) == "table" then
-        miniBackgroundSync.MiniAlbumArt = cover
-        miniBackgroundSync.MiniAlbumArtOriginal = "rbxassetid://102799496393192"
-        local selectedBackground = miniBackgroundSync.AppliedImage
-        if type(selectedBackground) == "string" and selectedBackground ~= "" then
-            pcall(function() cover.Image = selectedBackground end)
-        end
-    end
-
-    local coverCorner = Instance.new("UICorner")
-    coverCorner.CornerRadius = UDim.new(0, 10)
-    coverCorner.Parent = cover
-
-    -- Track title centered in the right-hand panel, not clipped against an edge.
-    local title = Instance.new("TextLabel")
-    title.Name = "TrackTitle"
-    title.Position = UDim2.fromOffset(96, 15)
-    title.Size = UDim2.new(1, -112, 0, 20)
-    title.BackgroundTransparency = 1
-    title.Font = Enum.Font.GothamBold
-    title.TextSize = 14
-    title.TextColor3 = Color3.fromRGB(255, 255, 255)
-    title.TextXAlignment = Enum.TextXAlignment.Center
-    title.TextYAlignment = Enum.TextYAlignment.Center
-    title.TextTruncate = Enum.TextTruncate.AtEnd
-    title.Text = "No track playing"
-    title.ZIndex = 2
-    title.Parent = frame
-    MusicState.MiniTrackLabel = title
-
-    local eqFrame = Instance.new("Frame")
-    eqFrame.Position = UDim2.fromOffset(96, 47)
-    eqFrame.Size = UDim2.new(1, -112, 0, 25)
-    eqFrame.BackgroundTransparency = 1
-    eqFrame.ZIndex = 2
-    eqFrame.Parent = frame
-    MusicState.MiniEqBars = {}
-    for i = 1, 23 do
-        local bar = Instance.new("Frame")
-        bar.AnchorPoint = Vector2.new(0, 1)
-        bar.Position = UDim2.new(0, (i - 1) * 8.7, 1, 0)
-        bar.Size = UDim2.new(0, 3, 0.18, 0)
-        bar.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-        bar.BorderSizePixel = 0
-        bar.ZIndex = 2
-        bar.Parent = eqFrame
-        local barCorner = Instance.new("UICorner")
-        barCorner.CornerRadius = UDim.new(1, 0)
-        barCorner.Parent = bar
-        table.insert(MusicState.MiniEqBars, bar)
-    end
-
-    -- Restore the music progress bar under the equalizer.
-    local progressTrack = Instance.new("Frame")
-    progressTrack.Name = "SongProgressTrack"
-    progressTrack.Position = UDim2.fromOffset(96, 76)
-    progressTrack.Size = UDim2.new(1, -112, 0, 4)
-    progressTrack.BackgroundColor3 = Color3.fromRGB(210, 215, 230)
-    progressTrack.BackgroundTransparency = 0.15
-    progressTrack.BorderSizePixel = 0
-    progressTrack.ZIndex = 2
-    progressTrack.Parent = frame
-    local progressFill = Instance.new("Frame")
-    progressFill.Name = "SongProgressFill"
-    progressFill.Size = UDim2.new(0, 0, 1, 0)
-    progressFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-    progressFill.BorderSizePixel = 0
-    progressFill.ZIndex = 3
-    progressFill.Parent = progressTrack
-
-    local timer = Instance.new("TextLabel")
-    timer.Position = UDim2.fromOffset(96, 86)
-    timer.Size = UDim2.new(1, -112, 0, 11)
-    timer.BackgroundTransparency = 1
-    timer.Font = Enum.Font.Gotham
-    timer.TextSize = 9
-    timer.TextColor3 = Color3.fromRGB(235, 238, 248)
-    timer.TextXAlignment = Enum.TextXAlignment.Center
-    timer.Text = "0:00 / 0:00"
-    timer.ZIndex = 2
-    timer.Parent = frame
-    MusicState.MiniTimeLabel = timer
-
-    local function miniButton(text, x, width)
-        local button = Instance.new("TextButton")
-        button.Position = UDim2.fromOffset(x, 98)
-        button.Size = UDim2.fromOffset(width, 25)
-        button.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-        button.BackgroundTransparency = 1
-        button.BorderSizePixel = 0
-        button.TextColor3 = Color3.fromRGB(255, 255, 255)
-        button.Text = text
-        button.TextSize = 19
-        button.Font = Enum.Font.GothamBold
-        button.AutoButtonColor = false
-        button.ZIndex = 3
-        button.Parent = frame
-        local c = Instance.new("UICorner")
-        c.CornerRadius = UDim.new(0, 5)
-        c.Parent = button
-        return button
-    end
-
-    -- Exactly three transport controls: previous, play/pause, next. No random button.
-    local prev = miniButton("◀◀", 128, 30)
-    local play = miniButton("Ⅱ", 168, 30)
-    local nextBtn = miniButton("▶▶", 208, 30)
-    MusicState.MiniPlayButton = play
-    prev.Activated:Connect(function() musicRandom(true) end)
-    play.Activated:Connect(function()
-        if MusicState.IsPlaying and not MusicState.IsPaused then
-            musicPause()
-        elseif MusicState.IsPaused then
-            musicResume()
-        elseif MusicState.CurrentTrack and MusicByName[MusicState.CurrentTrack] then
-            musicPlay(MusicByName[MusicState.CurrentTrack], MusicState.CurrentTrack)
-        else
-            musicRandom(false)
-        end
-    end)
-    nextBtn.Activated:Connect(function() musicRandom(true) end)
-
-    -- Working volume slider with speaker icon and draggable/touch input.
-    local volumeIcon = Instance.new("TextLabel")
-    volumeIcon.Position = UDim2.fromOffset(10, 119)
-    volumeIcon.Size = UDim2.fromOffset(14, 13)
-    volumeIcon.BackgroundTransparency = 1
-    volumeIcon.Text = "🔊"
-    volumeIcon.TextColor3 = Color3.fromRGB(255, 255, 255)
-    volumeIcon.TextSize = 11
-    volumeIcon.ZIndex = 3
-    volumeIcon.Parent = frame
-
-    local volumeTrack = Instance.new("Frame")
-    volumeTrack.Position = UDim2.fromOffset(28, 124)
-    volumeTrack.Size = UDim2.fromOffset(76, 4)
-    volumeTrack.BackgroundColor3 = Color3.fromRGB(210, 215, 230)
-    volumeTrack.BackgroundTransparency = 0.2
-    volumeTrack.BorderSizePixel = 0
-    volumeTrack.ZIndex = 3
-    volumeTrack.Parent = frame
-    local volumeFill = Instance.new("Frame")
-    volumeFill.Size = UDim2.new(math.clamp(MusicState.Volume / 10, 0, 1), 0, 1, 0)
-    volumeFill.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-    volumeFill.BorderSizePixel = 0
-    volumeFill.ZIndex = 4
-    volumeFill.Parent = volumeTrack
-    local volumeKnob = Instance.new("Frame")
-    volumeKnob.AnchorPoint = Vector2.new(0.5, 0.5)
-    volumeKnob.Position = UDim2.new(math.clamp(MusicState.Volume / 10, 0, 1), 0, 0.5, 0)
-    volumeKnob.Size = UDim2.fromOffset(11, 11)
-    volumeKnob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-    volumeKnob.BorderSizePixel = 0
-    volumeKnob.ZIndex = 5
-    volumeKnob.Parent = volumeTrack
-    local knobCorner = Instance.new("UICorner")
-    knobCorner.CornerRadius = UDim.new(1, 0)
-    knobCorner.Parent = volumeKnob
-
-    local volumeHit = Instance.new("TextButton")
-    volumeHit.Position = UDim2.fromOffset(8, 114)
-    volumeHit.Size = UDim2.fromOffset(100, 24)
-    volumeHit.BackgroundTransparency = 1
-    volumeHit.Text = ""
-    volumeHit.ZIndex = 6
-    volumeHit.Parent = frame
-    local changingVolume = false
-    local function setVolumeFromX(x)
-        local ratio = math.clamp((x - volumeTrack.AbsolutePosition.X) / volumeTrack.AbsoluteSize.X, 0, 1)
-        MusicState.Volume = ratio * 10
-        if MusicState.Sound then MusicState.Sound.Volume = MusicState.Volume end
-        volumeFill.Size = UDim2.new(ratio, 0, 1, 0)
-        volumeKnob.Position = UDim2.new(ratio, 0, 0.5, 0)
-        volumeIcon.Text = ratio <= 0.01 and "🔇" or (ratio < 0.5 and "🔉" or "🔊")
-    end
-    volumeHit.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            changingVolume = true
-            setVolumeFromX(input.Position.X)
-        end
-    end)
-    table.insert(MusicState.MiniConnections, UserInputService.InputChanged:Connect(function(input)
-        if changingVolume and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            setVolumeFromX(input.Position.X)
-        end
-    end))
-    table.insert(MusicState.MiniConnections, UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            changingVolume = false
-        end
-    end))
-
-    local minimize = Instance.new("TextButton")
-    minimize.Position = UDim2.new(1, -30, 0, 5)
-    minimize.Size = UDim2.fromOffset(24, 20)
-    minimize.BackgroundTransparency = 1
-    minimize.Text = "−"
-    minimize.TextColor3 = Color3.fromRGB(255, 255, 255)
-    minimize.TextSize = 18
-    minimize.Font = Enum.Font.GothamBold
-    minimize.ZIndex = 7
-    minimize.Parent = frame
-    minimize.Activated:Connect(function()
-        MusicState.MiniExpanded = not MusicState.MiniExpanded
-        cover.Visible = MusicState.MiniExpanded
-        eqFrame.Visible = MusicState.MiniExpanded
-        timer.Visible = MusicState.MiniExpanded
-        progressTrack.Visible = MusicState.MiniExpanded
-        prev.Visible = MusicState.MiniExpanded
-        play.Visible = MusicState.MiniExpanded
-        nextBtn.Visible = MusicState.MiniExpanded
-        volumeIcon.Visible = MusicState.MiniExpanded
-        volumeTrack.Visible = MusicState.MiniExpanded
-        volumeHit.Visible = MusicState.MiniExpanded
-        title.Position = MusicState.MiniExpanded and UDim2.fromOffset(96, 8) or UDim2.fromOffset(10, 0)
-        title.Size = MusicState.MiniExpanded and UDim2.new(1, -108, 0, 22) or UDim2.new(1, -42, 1, 0)
-        frame.Size = MusicState.MiniExpanded and UDim2.fromOffset(320, 145) or UDim2.fromOffset(190, 28)
-        minimize.Text = MusicState.MiniExpanded and "−" or "+"
-    end)
-
-    local dragging, dragStart, startPos = false, nil, nil
-    frame.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            if input.Position.X >= frame.AbsolutePosition.X + frame.AbsoluteSize.X - 32
-                and input.Position.Y <= frame.AbsolutePosition.Y + 26 then return end
-            if volumeHit:IsDescendantOf(frame) and input.Position.X >= volumeHit.AbsolutePosition.X
-                and input.Position.X <= volumeHit.AbsolutePosition.X + volumeHit.AbsoluteSize.X
-                and input.Position.Y >= volumeHit.AbsolutePosition.Y
-                and input.Position.Y <= volumeHit.AbsolutePosition.Y + volumeHit.AbsoluteSize.Y then return end
-            dragging = true
-            dragStart = input.Position
-            startPos = frame.Position
-        end
-    end)
-    table.insert(MusicState.MiniConnections, UserInputService.InputChanged:Connect(function(input)
-        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = input.Position - dragStart
-            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-        end
-    end))
-    table.insert(MusicState.MiniConnections, UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-            MusicState.MiniPosition = frame.Position
-        end
-    end))
-
-    musicUpdateMini()
-    task.spawn(function()
-        while gui.Parent and MusicState.MiniGui == gui do
-            local snd = MusicState.Sound
-            if snd and snd.Parent then
-                local active = MusicState.IsPlaying and not MusicState.IsPaused and snd.IsPlaying
-                for _, eqBar in ipairs(MusicState.MiniEqBars) do
-                    if eqBar.Parent then
-                        local target = active and (math.random(20, 100) / 100) or 0.1
-                        TweenService:Create(eqBar, TweenInfo.new(active and 0.15 or 0.3, Enum.EasingStyle.Sine), {
-                            Size = UDim2.new(0, 3, target, 0)
-                        }):Play()
-                    end
-                end
-                local length = snd.TimeLength or 0
-                local position = snd.TimePosition or 0
-                if progressFill and progressFill.Parent then
-                    local ratio = length > 0 and math.clamp(position / length, 0, 1) or 0
-                    progressFill.Size = UDim2.new(ratio, 0, 1, 0)
-                end
-                if MusicState.MiniTimeLabel then
-                    MusicState.MiniTimeLabel.Text = musicFormatTime(position) .. " / " .. musicFormatTime(length)
-                end
-            end
-            task.wait(0.15)
-        end
-    end)
-end
-
-local function musicSetMiniEnabled(enabled)
-    MusicState.MiniEnabled = enabled and true or false
-    if MusicState.MiniEnabled then
-        musicBuildMini()
-    else
-        musicStop()
-        musicDisconnectMini()
-        if MusicState.MiniGui then
-            pcall(function() MusicState.MiniGui:Destroy() end)
-        end
-        local backgroundSync = _G.NexXhubBackgroundSync
-        if type(backgroundSync) == "table" and backgroundSync.MiniBackground then
-            backgroundSync.MiniBackground = nil
-            backgroundSync.MiniOriginal = nil
-        end
-        MusicState.MiniGui = nil
-        MusicState.MiniFrame = nil
-        MusicState.MiniTrackLabel = nil
-        MusicState.MiniTimeLabel = nil
-        MusicState.MiniPlayButton = nil
-        MusicState.MiniEqBars = {}
-    end
-end
-
-local MusicMiniSection = CreateSection("Music", "MINI MUSIC PLAYER", false)
-CreateToggle(MusicMiniSection, "SHOW MINI MUSIC GUI", false, musicSetMiniEnabled)
-
-local MusicLibrarySection = CreateSection("Music", "MUSIC LIBRARY", false)
-UI.makeNote(MusicLibrarySection, "151 lagu dari library NexXhub. Pilih lagu untuk langsung memutarnya.", 30)
-local musicDropdown = UI.makeDropdown(MusicLibrarySection, "PILIH LAGU", MusicNames, MusicState.SelectedTrack, function(choice)
-    MusicState.SelectedTrack = choice
-    local id = MusicByName[choice]
-    if id then musicPlay(id, choice) end
-end, nil, true)
-
-local MusicCustomSection = CreateSection("Music", "CUSTOM SOUND ID", false)
-UI.makeNote(MusicCustomSection, "Masukkan angka Sound ID Roblox atau format rbxassetid://ID.", 28)
-CreateTextBox(MusicCustomSection, "CUSTOM SOUND ID", "Contoh: 1848354536", function(value)
-    MusicState.CustomId = value
-end)
-CreateButton(MusicCustomSection, "PLAY CUSTOM ID", function()
-    local id = tostring(MusicState.CustomId or ""):gsub("rbxassetid://", ""):gsub("%D", "")
-    if id == "" then musicNotify("Masukkan Sound ID yang valid dulu"); return end
-    musicPlay(id, "Custom: " .. id)
-end)
-
-local MusicPlaybackSection = CreateSection("Music", "PLAYBACK", false)
-CreateButton(MusicPlaybackSection, "PAUSE", musicPause)
-CreateButton(MusicPlaybackSection, "RESUME", musicResume)
-CreateButton(MusicPlaybackSection, "STOP", musicStop)
-CreateButton(MusicPlaybackSection, "NEXT TRACK (RANDOM)", function() musicRandom(true) end)
-CreateButton(MusicPlaybackSection, "PREVIOUS / RANDOM TRACK", function() musicRandom(true) end)
-CreateButton(MusicPlaybackSection, "REPLAY CURRENT TRACK", function()
-    local id = MusicState.CurrentTrack and MusicByName[MusicState.CurrentTrack]
-    if id then musicPlay(id, MusicState.CurrentTrack) else musicNotify("Belum ada lagu library yang diputar") end
-end)
-
-local MusicSettingsSection = CreateSection("Music", "SOUND SETTINGS", false)
-CreateSlider(MusicSettingsSection, "VOLUME", 0, 10, MusicState.Volume, "x", function(value)
-    MusicState.Volume = value
-    if MusicState.Sound then MusicState.Sound.Volume = value end
-end, 1)
-CreateToggle(MusicSettingsSection, "LOOP CURRENT TRACK", false, function(value)
-    MusicState.Looped = value
-    if MusicState.Sound then MusicState.Sound.Looped = value end
-end)
-CreateToggle(MusicSettingsSection, "AUTO NEXT TRACK", true, function(value)
-    MusicState.AutoNext = value
-end)
-
--- Keep the opening track selected for the dropdown and mini player,
--- but do not start playback automatically when the script executes.
--- Playback begins only when the user presses Play or selects a track.
-MusicState.SelectedTrack = "Kukira Masih Cinta"
-MusicState.CurrentTrack = "Kukira Masih Cinta"
-MusicState.IsPlaying = false
-MusicState.IsPaused = false
-musicUpdateMini()
 
 UI.disableAll = function()
     for _, t in pairs(ToggleRegistry) do
@@ -4511,7 +3685,7 @@ NexXhubState.MakeFloat = function(name, label, pos, onTap, round, customSize, hu
     f.AnchorPoint = Vector2.new(0.5, 0.5)
     f.Position = pos
     f.Size = customSize or (hubStyle and UDim2.fromOffset(148, 36) or (round and UDim2.fromOffset(52, 52) or UDim2.fromOffset(108, 36)))
-    f.BackgroundColor3 = hubStyle and Color3.fromRGB(14, 6, 8) or (round and Color3.fromRGB(24, 24, 27) or Color3.fromRGB(20, 20, 23))
+    f.BackgroundColor3 = hubStyle and Color3.fromRGB(5, 5, 7) or (round and Color3.fromRGB(24, 24, 27) or Color3.fromRGB(20, 20, 23))
     f.BackgroundTransparency = hubStyle and 0 or (round and 0.06 or 0.04)
     f.BorderSizePixel = 0
     f.ZIndex = 150
@@ -4527,18 +3701,18 @@ NexXhubState.MakeFloat = function(name, label, pos, onTap, round, customSize, hu
     -- tint tipis agar teks terbaca, outline gradient berputar.
     local hubBg, hubTint, hubGrad
     local HUB_ON  = ColorSequence.new({
-        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(255, 59, 82)),
-        ColorSequenceKeypoint.new(0.45, Color3.fromRGB(255, 130, 120)),
-        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 238, 235)),
-        ColorSequenceKeypoint.new(0.55, Color3.fromRGB(255, 130, 120)),
-        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(255, 59, 82)),
+        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(8, 8, 10)),
+        ColorSequenceKeypoint.new(0.45, Color3.fromRGB(38, 38, 42)),
+        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(105, 105, 112)),
+        ColorSequenceKeypoint.new(0.55, Color3.fromRGB(38, 38, 42)),
+        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(8, 8, 10)),
     })
     local HUB_OFF = ColorSequence.new({
-        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(74, 30, 36)),
-        ColorSequenceKeypoint.new(0.45, Color3.fromRGB(140, 70, 78)),
-        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(225, 190, 195)),
-        ColorSequenceKeypoint.new(0.55, Color3.fromRGB(140, 70, 78)),
-        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(74, 30, 36)),
+        ColorSequenceKeypoint.new(0.0, Color3.fromRGB(18, 18, 20)),
+        ColorSequenceKeypoint.new(0.45, Color3.fromRGB(48, 48, 52)),
+        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(125, 125, 132)),
+        ColorSequenceKeypoint.new(0.55, Color3.fromRGB(48, 48, 52)),
+        ColorSequenceKeypoint.new(1.0, Color3.fromRGB(18, 18, 20)),
     })
     if hubStyle then
         local sync = rawget(_G, "NexXhubBackgroundSync")
@@ -4632,8 +3806,8 @@ NexXhubState.MakeFloat = function(name, label, pos, onTap, round, customSize, hu
             if stt then
                 local on = stt == "ON"
                 hubBg.ImageTransparency = on and 0.02 or 0.14
-                hubTint.BackgroundColor3 = on and Color3.fromRGB(120, 16, 28) or Color3.fromRGB(14, 6, 8)
-                hubTint.BackgroundTransparency = on and 0.5 or 0.45
+                hubTint.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+                hubTint.BackgroundTransparency = on and 0.28 or 0.38
                 hubGrad.Color = on and HUB_ON or HUB_OFF
             end
         elseif round then
@@ -4728,7 +3902,6 @@ do
     local CONFIG = {
         Enabled = false,
         AggressiveMode = true,
-        AntiFakeParry = true,
         PingComp = true,
         ShowCircle = true,
         Range = 14,
@@ -4737,7 +3910,6 @@ do
     }
     local PING_CAP = 0.35
     local PARRY_TOUCH_ID = 8830
-    local ANTI_FAKE_BYPASS = { ["the slasher"] = true }
 
     local function toSet(list)
         local s = {}
@@ -4925,13 +4097,6 @@ do
         return p.Team ~= nil and p.Team.Name == "Killer"
     end
 
-    local function isBypass(p, kChar)
-        for _, n in ipairs({ p.Name, p.DisplayName, kChar.Name }) do
-            if type(n) == "string" and ANTI_FAKE_BYPASS[string.lower(n)] then return true end
-        end
-        return false
-    end
-
     local function shouldParry(p, kChar)
         local char = LocalPlayer.Character
         local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -4944,13 +4109,12 @@ do
         local effRange = CONFIG.Range + RANGE_PAD + speed * (ping + 0.1)
         if (kRoot.Position - root.Position).Magnitude > effRange then return false end
 
-        if CONFIG.AggressiveMode or isBypass(p, kChar) then return true end
+        if CONFIG.AggressiveMode then return true end
 
+        -- Keep the player's facing check; do not reject attacks based on
+        -- whether the killer is facing the player.
         local weFace = flatDot(root.Position, kRoot.Position, root.CFrame.LookVector) >= CONFIG.FaceMinDot
-        local relaxed = CONFIG.FaceMinDot - math.clamp(ping, 0, 0.3)
-        local targeted = (not CONFIG.AntiFakeParry)
-            or flatDot(kRoot.Position, root.Position, kRoot.CFrame.LookVector) >= relaxed
-        return weFace and targeted
+        return weFace
     end
 
     local function tryTrack(p, kChar, track)
@@ -5104,9 +4268,6 @@ do
     function AP.SetAggressive(v)
         CONFIG.AggressiveMode = (v == true)
     end
-    function AP.SetAntiFake(v)
-        CONFIG.AntiFakeParry = (v == true)
-    end
     function AP.SetPingComp(v)
         CONFIG.PingComp = (v == true)
     end
@@ -5138,7 +4299,7 @@ local function NexXhub_SetFloatingButtonVisible(state)
             AP.SetEnabled(not AP.Enabled)
         end
         if FloatingParryButton then FloatingParryButton.SetText(NexXhub_ParryLabel()) end
-    end, false, nil, true)
+    end, false, UDim2.fromOffset(126, 32), true)
 end
 
 NexXhubState.RefreshParryButton = function()
@@ -5753,9 +4914,6 @@ end)
 CreateToggle(AutoParrySection, "Aggressive Mode", true, function(v)
     AP.SetAggressive(v)
 end)
-CreateToggle(AutoParrySection, "Anti Fake Parry", true, function(v)
-    AP.SetAntiFake(v)
-end)
 CreateToggle(AutoParrySection, "Ping Compensation", true, function(v)
     AP.SetPingComp(v)
 end)
@@ -5970,9 +5128,8 @@ do
         SC.Connection = RS.RenderStepped:Connect(function(dt)
             if not SC.Enabled then return end
             local pGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-            local prompt = pGui and (pGui:FindFirstChild("SkillCheckPromptGui", true)
-                or pGui:FindFirstChild("SkillCheckPromptGui-con", true))
-            local check = prompt and prompt:FindFirstChild("Check", true)
+            local prompt = pGui and pGui:FindFirstChild("SkillCheckPromptGui")
+            local check = prompt and prompt:FindFirstChild("Check")
             if not check or not check.Visible then
                 SC.PrevRot = nil
                 SC.LastClickAt = 0
@@ -6077,12 +5234,11 @@ setConn("Nexx_AutoTrapSkill", RunService.RenderStepped:Connect(function()
                 if line and target and target.Visible then
                     local lr, tr = line.Rotation % 360, target.Rotation % 360
                     local shouldPress = false
-                    local startAngle, endAngle = (tr + 102) % 360, (tr + 116) % 360
                     if TrapSkill.Mode == "Instant" then
-                        -- Instant still waits for the server-valid target window.
-                        shouldPress = (startAngle > endAngle and (lr >= startAngle or lr <= endAngle))
-                            or (lr >= startAngle and lr <= endAngle)
+                        pcall(function() line.Rotation = target.Rotation + 109 end)
+                        shouldPress = true
                     else
+                        local startAngle, endAngle = (tr + 102) % 360, (tr + 116) % 360
                         shouldPress = AS_Crossed(TrapSkill.LastLine, lr, startAngle, endAngle)
                     end
                     TrapSkill.LastLine = lr
@@ -19296,23 +18452,6 @@ do
     Z.Stat(PlayerSection, "Membership", function() return (tostring(LocalPlayer.MembershipType):gsub("Enum.MembershipType.", "")) end)
 
     local ServerSection = CreateSection("Settings", "SERVER", false)
-    local fpsLockEnabled, fpsLockValue = false, 60
-    local function applyFPSLock()
-        if type(setfpscap) == "function" then
-            pcall(setfpscap, fpsLockEnabled and fpsLockValue or 240)
-        end
-    end
-    Z.Toggle(ServerSection, "FPS Lock", false, function(v)
-        fpsLockEnabled = v == true
-        applyFPSLock()
-        if fpsLockEnabled and type(setfpscap) ~= "function" then
-            ShowToast("FPS Lock", "Executor tidak mendukung setfpscap")
-        end
-    end, "settings_fps_lock")
-    Z.Slider(ServerSection, "FPS Limit", 30, 240, 60, " FPS", function(v)
-        fpsLockValue = math.floor(v + 0.5)
-        if fpsLockEnabled then applyFPSLock() end
-    end, 0, "settings_fps_limit")
     Z.Stat(ServerSection, "Players", function() return #Players:GetPlayers() end)
     Z.Stat(ServerSection, "Session", function()
         local s = math.floor(os.clock() - sessionStart)
@@ -19324,7 +18463,7 @@ do
     end)
     Z.Stat(ServerSection, "FPS", function() return fps end)
 
-    -- Floating FPS counter (draggable with mouse or touch).
+    -- Floating FPS counter: bisa dipindah dengan sentuhan atau mouse.
     local floatingFPSGui, floatingFPSLabel, floatingFPSConnection
     local function setFloatingFPS(enabled)
         if enabled then
@@ -19403,7 +18542,6 @@ do
     Z.Toggle(ServerSection, "Floating FPS Counter", false, function(v)
         setFloatingFPS(v == true)
     end, "settings_floating_fps")
-
     Z.Stat(ServerSection, "Place ID", function() return game.PlaceId end)
     Z.Stat(ServerSection, "Job ID", function() return string.sub(game.JobId, 1, 8) .. "..." end)
 
