@@ -21182,7 +21182,9 @@ do
         if not okDecode or type(snapshot) ~= "table" or type(snapshot._controls) ~= "table" then return false end
         local applied = 0
         for key, value in pairs(snapshot._controls) do
-            if key ~= autoSaveKey and key ~= autoLoadKey then
+            -- save lama (tema hijau) tidak boleh menimpa warna aksen merah yang baru
+            local skipAccent = snapshot._theme ~= "crimson" and key == "Accent Color"
+            if key ~= autoSaveKey and key ~= autoLoadKey and not skipAccent then
                 local control = UI.controls[key]
                 if control and type(control.Set) == "function" then
                     if pcall(function() control.Set(value, true) end) then applied = applied + 1 end
@@ -21206,6 +21208,7 @@ do
                 pcall(function()
                     local snapshot = buildConfigSnapshot()
                     snapshot._name = "_autosave"
+                    snapshot._theme = "crimson"
                     snapshot._controls[autoSaveKey] = nil
                     snapshot._controls[autoLoadKey] = nil
                     local signature = HttpService:JSONEncode(snapshot._controls)
