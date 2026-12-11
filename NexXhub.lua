@@ -5036,7 +5036,12 @@ do
     local SC_ActionPath = "Survivor-mob.Controls.action.check"
     local SC_LEAD = 0.012     -- detik, latensi input di luar 1 frame. Klik kecepatan: naikkan jika kena terlalu awal, turunkan jika telat
     local SC_KS_RANGE = 70    -- studs: killer sedekat ini = "KS" -> paksa Legit
-    local SC_INSTANT_PIN = true  -- Instant: line langsung ditaruh di blok putih lalu klik (kayak video). false = Instant cuma klik secepat line masuk zona
+    -- TERBUKTI GAGAL di rekamanmu: line dipindah ke blok putih terlihat pas di putih, tapi game tetap meledak (game menilai pakai sudut
+    -- internalnya, bukan Line.Rotation visual). Jadi teleport dimatikan; Instant = klik natural di frame pertama jarum masuk putih.
+    local SC_INSTANT_PIN = false
+    -- Opsional (eksperimen, RISIKO desync dgn server): percepat jarum waktu mode Instant lewat attribute SkillCheckSpeed.
+    -- 1 = mati (aman). Coba 1.5 - 2 kalau mau lebih cepat; kalau mulai meledak balikin ke 1.
+    local SC_INSTANT_SPEED = 1
     local SC_INSTANT_SPIN = 35   -- derajat jarum dibiarkan muter natural dulu sebelum Instant teleport ke putih
     local pinFails = 0           -- berapa kali pin ditimpa game; >= 2 -> Instant otomatis pakai mode natural
     local SC_DEBUG = true   -- notif kecil tiap deteksi/klik (matikan kalau sudah beres)    -- true = warn() tiap klik (rel/speed/mode) buat debug
@@ -5296,7 +5301,7 @@ do
         -- Telat masih aman (busur "good"), kecepatan = FATAL (di luar zona = meledak). Jadi bidik "frame pertama di dalam blok putih":
         -- Legit = tepat setelah tepi masuk (landing 105..~112, tetap di putih), Instant = tepi paling awal.
         -- Klik lewat handler langsung itu sinkron (0 frame delay) -> lead = 0. Kalau cuma ada touch/VIM, baru pakai lead 1 frame.
-        local aim = (mode == "Instant") and (cfg.lo + 0.5) or (cfg.lo + 1.5)
+        local aim = (mode == "Instant") and (cfg.lo + 1.5) or (cfg.lo + 3.5)
         local dist = ((aim - rel) * s) % 360                        -- derajat tersisa sampai titik bidik
         local travel = (getconn and 0) or (wa * (fdt + SC_LEAD))
         local late = (s > 0) and (cfg.lo + cfg.arc - aim) or 4     -- sudah lewat bidik tapi masih di busur = tetap kena
@@ -5488,6 +5493,10 @@ do
     NexXhubState.CreateDropdown(AutomationSection, "Skillcheck Method", { "Legit", "Instant" }, "Legit", function(v)
         SC.Mode = modeOf(v)
         pinFails = 0
+        local boost = (SC.Mode == "Instant") and SC_INSTANT_SPEED ~= 1
+        AutoSkill.Speed = boost and SC_INSTANT_SPEED or 1
+        AutoSkill.SpeedTouched = boost and true or false
+        if not boost then pcall(AS_ApplySpeed, false) end
         resetState()
     end)
     CreateToggle(AutomationSection, "Legit on KS", false, function(v)
