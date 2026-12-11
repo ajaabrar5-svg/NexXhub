@@ -18807,9 +18807,9 @@ do
             if floatingFPSGui then floatingFPSGui:Destroy(); floatingFPSGui = nil; floatingFPSLabel = nil end
         end
     end
-    Z.Toggle(ServerSection, "Floating FPS Counter", false, function(v)
+    CreateToggle(ServerSection, "Floating FPS Counter", false, function(v)
         setFloatingFPS(v == true)
-    end, "settings_floating_fps")
+    end)
     Z.Stat(ServerSection, "Place ID", function() return game.PlaceId end)
     Z.Stat(ServerSection, "Job ID", function() return string.sub(game.JobId, 1, 8) .. "..." end)
 
