@@ -5036,13 +5036,13 @@ do
     local SC_ActionPath = "Survivor-mob.Controls.action.check"
     local SC_LEAD = 0.012     -- detik, latensi input di luar 1 frame. Klik kecepatan: naikkan jika kena terlalu awal, turunkan jika telat
     local SC_KS_RANGE = 70    -- studs: killer sedekat ini = "KS" -> paksa Legit
-    -- TERBUKTI GAGAL di rekamanmu: line dipindah ke blok putih terlihat pas di putih, tapi game tetap meledak (game menilai pakai sudut
-    -- internalnya, bukan Line.Rotation visual). Jadi teleport dimatikan; Instant = klik natural di frame pertama jarum masuk putih.
-    local SC_INSTANT_PIN = false
-    -- INSTANT = jarum dipercepat (attribute SkillCheckSpeed milik karakter, yang dibaca game buat kecepatan jarum) lalu diklik natural
-    -- begitu masuk putih. Teleport visual terbukti ditolak game, jadi percepatan inilah yang bikin Instant beda dari Legit.
-    -- 2 = 2x lebih cepat (default). Naikkan (maks 3) kalau mau lebih instan; kalau mulai meledak turunkan, 1 = sama dgn Legit.
-    local SC_INSTANT_SPEED = 2
+    -- INSTANT gaya Kinon (dianalisa dari rekamannya, frame per frame): jarum muter natural ~0.2 dtk, lalu dalam SATU frame
+    -- Line.Rotation di-set ke Goal.Rotation + tengah blok putih (nilai mentah) dan klik di frame yang sama, jarum ditahan ~0.5 dtk.
+    -- Percobaanku sebelumnya gagal karena (1) nunggu beberapa frame antara teleport & klik (game sempat menimpa), dan
+    -- (2) nilai rotasi dinormalisasi (% 360) sehingga beda dari Goal.Rotation mentah.
+    local SC_INSTANT_PIN = true
+    local SC_INSTANT_DELAY = 0.2   -- detik jarum dibiarkan muter dulu sebelum teleport (Kinon: ~0.24 dtk)
+    local SC_INSTANT_SPEED = 1     -- percepatan attribute SkillCheckSpeed (1 = mati; tidak dipakai Kinon)
     local SC_INSTANT_SPIN = 35   -- derajat jarum dibiarkan muter natural dulu sebelum Instant teleport ke putih
     local pinFails = 0           -- berapa kali pin ditimpa game; >= 2 -> Instant otomatis pakai mode natural
     local SC_DEBUG = true   -- notif kecil tiap deteksi/klik (matikan kalau sudah beres)    -- true = warn() tiap klik (rel/speed/mode) buat debug
@@ -5312,14 +5312,13 @@ do
 
     local function SC_ApplyPin(pn)
         local l = pn and pn.line
-        if l and l.Parent then
-            local cur = l.Rotation
-            local d = sdelta(cur % 360, pn.want % 360)
-            if math.abs(d) > 0.05 then l.Rotation = cur + d end
-        end
+        if l and l.Parent and l.Rotation ~= pn.want then l.Rotation = pn.want end
     end
     local function SC_PinTick()
-        if st.pin then SC_ApplyPin(st.pin) end
+        local pn = st.pin
+        if not pn then return end
+        if os.clock() > (pn.untilT or 0) then st.pin = nil return end
+        SC_ApplyPin(pn)
     end
     -- tahan line di akhir frame (setelah update game) dan lagi di Heartbeat, supaya nilai yang dibaca game saat input = posisi putih
     pcall(function() RS:UnbindFromRenderStep("Nexx_SCPin") end)
@@ -5384,50 +5383,23 @@ do
 
         st.frames = (st.frames or 0) + 1
         local dec
-        if mode == "Instant" and SC_INSTANT_PIN and pinFails < 2 then
-            -- Instant (kayak video): begitu Goal stabil, line dipindah ke tengah blok putih & ditahan, lalu klik.
-            -- Diverifikasi: nilai Line.Rotation yang dilihat di awal frame (Stepped, ~saat input diproses) harus = posisi putih.
-            -- Kalau game menimpa lagi (pin tidak nempel) -> otomatis pindah ke mode natural (klik di frame pertama masuk putih).
-            if st.frames < 3 then return end
-            if not st.pin then
-                -- fase 1: biarkan jarum muter natural dulu (cuma dilacak), baru teleport ke putih
-                local r = SC_Decide(st, now, lr, tr, mode, kind, true)
-                if r == "reset" then
-                    st = { kind = kind, goalRot = tr, fired = false, tries = 0, jit = 0 }
-                    return
-                end
-                if (st.moved or 0) < SC_INSTANT_SPIN then return end
-            end
-            local want = tr + (cfg.lo + cfg.hi) / 2
-            if not st.pin then
-                st.pin = { line = line, want = want }
-            else
-                st.pin.want = want
-            end
-            SC_ApplyPin(st.pin)
-            st.rel = (cfg.lo + cfg.hi) / 2
-            if not st.pinMode then
-                local seen = st.pin.seen
-                if seen ~= nil then
-                    st.pinChecks = (st.pinChecks or 0) + 1
-                    if math.abs(sdelta(seen % 360, want % 360)) < 2 then
-                        pinFails = 0
-                        st.pinMode = "pin"
-                    elseif st.pinChecks >= 3 then
-                        st.pinMode = "natural"
-                        st.pin = nil
-                        pinFails += 1
-                        SC_Dbg("pin ditimpa game (" .. pinFails .. "/2) -> instant natural")
-                    end
-                end
-            end
-            if st.pinMode == "pin" then
-                dec = not st.fired
-            elseif st.pinMode == "natural" then
-                dec = SC_Decide(st, now, lr, tr, mode, kind)
-            else
+        if mode == "Instant" and SC_INSTANT_PIN then
+            -- Instant gaya Kinon: muter natural dulu -> SATU frame: teleport ke putih + klik sinkron -> tahan beberapa frame
+            if not st.t0 then st.t0 = now end
+            if st.fired then
+                if st.pin then SC_ApplyPin(st.pin) end
                 return
             end
+            local r = SC_Decide(st, now, lr, tr, mode, kind, true)       -- lacak gerak saja, tidak menembak
+            if r == "reset" then
+                st = { kind = kind, goalRot = tr, fired = false, tries = 0, jit = 0 }
+                return
+            end
+            if st.frames < 3 or now - st.t0 < SC_INSTANT_DELAY or (st.moved or 0) < 15 then return end
+            st.pin = { line = line, want = target.Rotation + (cfg.lo + cfg.hi) / 2, untilT = now + 0.5 }
+            SC_ApplyPin(st.pin)
+            st.rel = (cfg.lo + cfg.hi) / 2
+            dec = true
         else
             st.pin = nil
             dec = SC_Decide(st, now, lr, tr, mode, kind)
@@ -5452,7 +5424,7 @@ do
                     return
                 end
                 -- verifikasi: kalau check masih tampil, masih dalam busur, dan belum pernah dicoba ulang -> jalur cadangan sekali
-                task.wait(0.09)
+                task.wait(mode == "Instant" and 0.16 or 0.09)
                 if st == mine and not mine.retried and gui.check and gui.check.Parent and gui.check.Visible
                     and (mine.rel or 999) < cfg.lo + cfg.arc then
                     mine.retried = true
@@ -5499,7 +5471,7 @@ do
         AutoSkill.SpeedTouched = boost and true or false
         if not boost then pcall(AS_ApplySpeed, false) end
         if SC.Mode == "Instant" then
-            pcall(NexXhub_Notify, "Skill Check", boost and ("Instant: jarum x" .. SC_INSTANT_SPEED) or "Instant: x1 (sama seperti Legit)", 2)
+            pcall(NexXhub_Notify, "Skill Check", boost and ("Instant: jarum x" .. SC_INSTANT_SPEED) or "Instant: muter dulu lalu teleport ke putih", 2)
         end
         resetState()
     end)
