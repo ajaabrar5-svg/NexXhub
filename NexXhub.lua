@@ -5039,9 +5039,10 @@ do
     -- TERBUKTI GAGAL di rekamanmu: line dipindah ke blok putih terlihat pas di putih, tapi game tetap meledak (game menilai pakai sudut
     -- internalnya, bukan Line.Rotation visual). Jadi teleport dimatikan; Instant = klik natural di frame pertama jarum masuk putih.
     local SC_INSTANT_PIN = false
-    -- Opsional (eksperimen, RISIKO desync dgn server): percepat jarum waktu mode Instant lewat attribute SkillCheckSpeed.
-    -- 1 = mati (aman). Coba 1.5 - 2 kalau mau lebih cepat; kalau mulai meledak balikin ke 1.
-    local SC_INSTANT_SPEED = 1
+    -- INSTANT = jarum dipercepat (attribute SkillCheckSpeed milik karakter, yang dibaca game buat kecepatan jarum) lalu diklik natural
+    -- begitu masuk putih. Teleport visual terbukti ditolak game, jadi percepatan inilah yang bikin Instant beda dari Legit.
+    -- 2 = 2x lebih cepat (default). Naikkan (maks 3) kalau mau lebih instan; kalau mulai meledak turunkan, 1 = sama dgn Legit.
+    local SC_INSTANT_SPEED = 2
     local SC_INSTANT_SPIN = 35   -- derajat jarum dibiarkan muter natural dulu sebelum Instant teleport ke putih
     local pinFails = 0           -- berapa kali pin ditimpa game; >= 2 -> Instant otomatis pakai mode natural
     local SC_DEBUG = true   -- notif kecil tiap deteksi/klik (matikan kalau sudah beres)    -- true = warn() tiap klik (rel/speed/mode) buat debug
@@ -5497,6 +5498,9 @@ do
         AutoSkill.Speed = boost and SC_INSTANT_SPEED or 1
         AutoSkill.SpeedTouched = boost and true or false
         if not boost then pcall(AS_ApplySpeed, false) end
+        if SC.Mode == "Instant" then
+            pcall(NexXhub_Notify, "Skill Check", boost and ("Instant: jarum x" .. SC_INSTANT_SPEED) or "Instant: x1 (sama seperti Legit)", 2)
+        end
         resetState()
     end)
     CreateToggle(AutomationSection, "Legit on KS", false, function(v)
