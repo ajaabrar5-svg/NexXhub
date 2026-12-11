@@ -5036,11 +5036,15 @@ do
     local SC_ActionPath = "Survivor-mob.Controls.action.check"
     local SC_LEAD = 0.012     -- detik, latensi input di luar 1 frame. Klik kecepatan: naikkan jika kena terlalu awal, turunkan jika telat
     local SC_KS_RANGE = 70    -- studs: killer sedekat ini = "KS" -> paksa Legit
+    local SC_INSTANT_PIN = true  -- Instant: line langsung ditaruh di blok putih lalu klik (kayak video). false = Instant cuma klik secepat line masuk zona
+    local SC_DEBUG = false    -- true = warn() tiap klik (rel/speed/mode) buat debug
+    -- Semua sudut RELATIF ke Goal.Rotation, searah jarum jam (line di video muter CW ~290 deg/s).
+    -- lo..hi = blok putih "perfect" (~10 deg, terukur dari video). arc = panjang busur "good" setelah lo (~44 deg di video,
+    -- dipakai margin 40). Klik telat tapi masih di busur = tetap sukses, jadi frame kelewat di FPS rendah nggak bikin meledak.
+    -- aimI/aimL = titik bidik Instant / Legit (irisan zona lama 106-114 supaya aman di dua kalibrasi).
     local SC_WINDOW = {
-        -- center/half = zona perfect (relatif ke Goal / TrapPerfect.Rotation). late = derajat setelah aim yang masih dihitung kena
-        -- (kalau frame kelewat). Klik di luar zona sama gagalnya dengan tidak klik, jadi toleransi telat tidak merugikan.
-        gen  = { center = 113, half = 7, late = 28 },
-        trap = { center = 109, half = 7, late = 14 },
+        gen  = { lo = 104, hi = 114, arc = 40, aimI = 107, aimL = 109 },
+        trap = { lo = 102, hi = 116, arc = 28, aimI = 105, aimL = 109 },
     }
 
     local SC = { Enabled = false, Mode = "Legit", AutoLegit = false }
@@ -5166,59 +5170,93 @@ do
 
     -- ===== ENGINE =====
     -- BEGIN_DECIDE
-    -- Keputusan klik (murni matematika, tanpa Instance). Return true = klik sekarang.
-    -- Akar meledak sebelumnya: di 1-2 frame pertama Goal/Line masih nilai skill check lama atau line loncat ke sudut awal,
-    -- jadi prediksi menembak saat jarum masih jauh dari zona. Sekarang baru "armed" setelah riwayat sudut stabil.
+    -- Keputusan klik. Return true = klik sekarang, "reset" = line loncat (skill check baru / line di-reset game).
+    -- Akar meledak sebelumnya: gerbang konsistensi kecepatan (w1/w2 beda >30%) + syarat riwayat 0.07s sering tidak pernah lolos
+    -- di mobile (frame pacing goyang) -> TIDAK PERNAH klik -> line lewat busur -> meledak (persis di video).
+    -- Sekarang: kecepatan = EMA per-frame (cukup 3 sampel), frame duplikat diekstrapolasi, dan klik telat di dalam busur tetap dihitung.
     local function SC_Decide(st, now, lr, tr, mode, kind)
-        local hist = st.hist
-        if #hist > 0 then
-            local d = sdelta(st.lr, lr)
-            if math.abs(d) > 90 then      -- loncatan (line di-reset game): buang riwayat
-                hist = {}
-                st.hist = hist
-                st.u = 0
-            else
-                st.u += d
-            end
-        end
-        st.lr = lr
-        hist[#hist + 1] = { t = now, u = st.u }
-        while #hist > 0 and now - hist[1].t > 0.25 do table.remove(hist, 1) end
-        local n = #hist
-        if st.fired or n < 4 then return false end
-
-        local first, mid, last = hist[1], hist[math.ceil(n / 2)], hist[n]
-        local span = last.t - first.t
-        if span < 0.07 or mid.t <= first.t or last.t <= mid.t then return false end
-        local w1 = (mid.u - first.u) / (mid.t - first.t)
-        local w2 = (last.u - mid.u) / (last.t - mid.t)
-        local w = (last.u - first.u) / span
-        local wa = math.abs(w)
-        if wa < 60 or wa > 1500 then return false end
-        if w1 * w2 <= 0 or math.abs(w1 - w2) > 0.3 * math.max(math.abs(w1), math.abs(w2)) then return false end
-
-        local s = w > 0 and 1 or -1
         local cfg = SC_WINDOW[kind]
-        local h = cfg.half
-        local c0 = (tr + cfg.center) % 360
-        -- Legit hanya menekan di pusat zona putih (bukan tepi/area toleransi).
-        -- Instant menekan secepat mungkin saat memasuki zona putih.
-        -- Offset dijepit supaya prediksi frame tidak mendarat sebelum zona.
-        local step = wa * span / (n - 1)                                 -- derajat per frame
-        local off = (mode == "Instant") and (-h + 1) or 0                -- Legit = pusat putih
-        off = math.min(math.max(off, -h + step * 0.5 + 2), h)
-        local aim = (c0 + s * off) % 360
-        local dist = ((aim - lr) * s) % 360                              -- derajat tersisa sampai aim
-        -- klik diproses ~1 frame + SC_LEAD setelah keputusan; +0.5 frame supaya menembak di frame yang paling dekat ke aim
-        local travel = wa * (1.5 * span / (n - 1) + SC_LEAD)
-        local late = cfg.late - off                                      -- sudah lewat aim tapi masih di zona
+        local rel = (lr - tr) % 360
+        local p = st.prev
+        if p then
+            local dt = now - p.t
+            local d = sdelta(p.rel, rel)
+            if math.abs(d) > 90 then return "reset" end
+            if math.abs(d) < 1e-3 then
+                -- Rotation belum di-update game di frame ini: jangan hitung sebagai kecepatan 0, ekstrapolasi saja
+                if st.w and dt > 0 and dt < 0.25 then rel = (p.rel + st.w * dt) % 360 end
+            else
+                st.prev = { t = now, rel = rel }
+                st.moved = (st.moved or 0) + math.abs(d)
+                st.n = (st.n or 0) + 1
+                if dt > 0.0005 then
+                    local v = d / dt
+                    if math.abs(v) >= 60 and math.abs(v) <= 1500 then
+                        st.w = st.w and (st.w * 0.55 + v * 0.45) or v
+                    end
+                    if dt < 0.25 then st.dt = st.dt and (st.dt * 0.8 + dt * 0.2) or dt end
+                end
+            end
+        else
+            st.prev = { t = now, rel = rel }
+            st.n, st.moved = 1, 0
+            return false
+        end
+        st.rel = rel
+        -- guard: line harus benar2 bergerak (bukan sisa nilai lama) dan kecepatan sudah ada
+        if st.fired or not st.w or (st.n or 0) < 3 or (st.moved or 0) < 6 then return false end
+
+        local wa = math.abs(st.w)
+        local s = st.w > 0 and 1 or -1
+        local fdt = st.dt or (1 / 60)
+        local aim
+        if mode == "Instant" then
+            aim = cfg.aimI + math.min(wa * fdt * 0.5, 3)           -- tepi awal zona + kompensasi 1/2 langkah frame
+        else
+            aim = cfg.aimL + st.jit                                -- tengah zona + jitter kecil
+        end
+        aim = math.min(math.max(aim, cfg.lo + 1.5), cfg.hi - 1.5)
+        local dist = ((aim - rel) * s) % 360                        -- derajat tersisa sampai titik bidik
+        local travel = wa * (fdt + SC_LEAD)                         -- ~1 frame + latensi input
+        local late = (s > 0) and (cfg.lo + cfg.arc - aim) or 4     -- sudah lewat bidik tapi masih di busur = tetap kena
         return dist <= travel or dist >= 360 - late
     end
-    -- END_DECIDE
+        -- END_DECIDE
+
+    local function SC_ApplyPin(pn)
+        local l = pn and pn.line
+        if l and l.Parent then
+            local cur = l.Rotation
+            local d = sdelta(cur % 360, pn.want % 360)
+            if math.abs(d) > 0.05 then l.Rotation = cur + d end
+        end
+    end
+    local function SC_PinTick()
+        if st.pin then SC_ApplyPin(st.pin) end
+    end
+    -- tahan line di akhir frame (setelah update game) dan lagi di Heartbeat, supaya nilai yang dibaca game saat input = posisi putih
+    pcall(function() RS:UnbindFromRenderStep("Nexx_SCPin") end)
+    pcall(function() RS:BindToRenderStep("Nexx_SCPin", Enum.RenderPriority.Last.Value, SC_PinTick) end)
+    setConn("Nexx_SCPinHB", RS.Heartbeat:Connect(SC_PinTick))
+
+    local function SC_ClickAlt()
+        -- jalur cadangan kalau klik pertama nggak ke-register: klik mouse di tombol + Space
+        local b = SC_FindButton()
+        if b then
+            local p, sz = b.AbsolutePosition, b.AbsoluteSize
+            local screenGui = b:FindFirstAncestorOfClass("ScreenGui")
+            local inset = (screenGui and screenGui.IgnoreGuiInset) and Vector2.zero or GuiService:GetGuiInset()
+            local cx, cy = p.X + sz.X / 2 + inset.X, p.Y + sz.Y / 2 + inset.Y
+            pcall(function() VIM:SendMouseButtonEvent(cx, cy, 0, true, game, 0) end)
+            task.wait(0.02)
+            pcall(function() VIM:SendMouseButtonEvent(cx, cy, 0, false, game, 0) end)
+        end
+        SC_PressSpace()
+    end
 
     local function onFrame()
         local genOn, trapOn = SC.Enabled, TrapSkill.Enabled
-        if not (genOn or trapOn) then return end
+        if not (genOn or trapOn) then st.pin = nil return end
         if not resolveGui() then resetState() return end
         local prompt, check, line = gui.prompt, gui.check, gui.line
         if (prompt:IsA("ScreenGui") and not prompt.Enabled) or not check.Visible then
@@ -5241,21 +5279,55 @@ do
 
         local now = os.clock()
         local lr, tr = line.Rotation % 360, target.Rotation % 360
+        local cfg = SC_WINDOW[kind]
 
         -- skill check baru (kind / goal berubah) -> state bersih
         if st.kind ~= kind or st.goalRot == nil or math.abs(sdelta(st.goalRot, tr)) > 1.5 then
-            st = { kind = kind, goalRot = tr, fired = false, tries = 0, jit = 0, hist = {}, u = 0 }
+            st = { kind = kind, goalRot = tr, fired = false, tries = 0, jit = 0 }
             if UIS.TouchEnabled then pcall(SC_FindButton) end -- pre-resolve tombol di luar jalur klik
         end
 
-        if SC_Decide(st, now, lr, tr, mode, kind) then
+        st.frames = (st.frames or 0) + 1
+        local dec
+        if mode == "Instant" and SC_INSTANT_PIN then
+            -- Instant (kayak video): begitu Goal stabil (bukan sisa skill check lama) line dipindah ke tengah blok putih,
+            -- ditahan di situ tiap frame, lalu klik. Tidak nunggu line muter.
+            if st.frames < 3 then return end
+            st.pin = { line = line, want = tr + (cfg.lo + cfg.hi) / 2 }
+            SC_ApplyPin(st.pin)
+            st.rel = (cfg.lo + cfg.hi) / 2
+            dec = (not st.fired) and st.frames >= 4
+        else
+            st.pin = nil
+            dec = SC_Decide(st, now, lr, tr, mode, kind)
+        end
+        if dec == "reset" then
+            -- line loncat = skill check baru dengan Goal yang kebetulan sama: mulai bersih (fired juga di-reset)
+            st = { kind = kind, goalRot = tr, fired = false, tries = 0, jit = 0 }
+            return
+        end
+        if dec then
             st.fired = true
             local mine = st
+            if SC_DEBUG then
+                warn(("[NexXhub] SC %s/%s rel=%.1f w=%.0f"):format(kind, mode, mine.rel or -1, mine.w or 0))
+            end
             task.spawn(function()
                 local okCall, ok = pcall(SC_Click)
                 if not (okCall and ok) then
                     mine.tries += 1
                     mine.fired = mine.tries >= 3
+                    return
+                end
+                -- verifikasi: kalau check masih tampil, masih dalam busur, dan belum pernah dicoba ulang -> jalur cadangan sekali
+                task.wait(0.09)
+                if st == mine and not mine.retried and gui.check and gui.check.Parent and gui.check.Visible
+                    and (mine.rel or 999) < cfg.lo + cfg.arc then
+                    mine.retried = true
+                    pcall(SC_ClickAlt)
+                    pcall(function()
+                        if NexXhubState.ReleaseSyntheticInputs then NexXhubState.ReleaseSyntheticInputs() end
+                    end)
                 end
             end)
         end
