@@ -5037,6 +5037,8 @@ do
     local SC_LEAD = 0.012     -- detik, latensi input di luar 1 frame. Klik kecepatan: naikkan jika kena terlalu awal, turunkan jika telat
     local SC_KS_RANGE = 70    -- studs: killer sedekat ini = "KS" -> paksa Legit
     local SC_INSTANT_PIN = true  -- Instant: line langsung ditaruh di blok putih lalu klik (kayak video). false = Instant cuma klik secepat line masuk zona
+    local SC_INSTANT_SPIN = 35   -- derajat jarum dibiarkan muter natural dulu sebelum Instant teleport ke putih
+    local pinFails = 0           -- berapa kali pin ditimpa game; >= 2 -> Instant otomatis pakai mode natural
     local SC_DEBUG = true   -- notif kecil tiap deteksi/klik (matikan kalau sudah beres)    -- true = warn() tiap klik (rel/speed/mode) buat debug
     -- Semua sudut RELATIF ke Goal.Rotation, searah jarum jam (line di video muter CW ~290 deg/s).
     -- lo..hi = blok putih "perfect" (~10 deg, terukur dari video). arc = panjang busur "good" setelah lo (~44 deg di video,
@@ -5255,7 +5257,7 @@ do
     -- Akar meledak sebelumnya: gerbang konsistensi kecepatan (w1/w2 beda >30%) + syarat riwayat 0.07s sering tidak pernah lolos
     -- di mobile (frame pacing goyang) -> TIDAK PERNAH klik -> line lewat busur -> meledak (persis di video).
     -- Sekarang: kecepatan = EMA per-frame (cukup 3 sampel), frame duplikat diekstrapolasi, dan klik telat di dalam busur tetap dihitung.
-    local function SC_Decide(st, now, lr, tr, mode, kind)
+    local function SC_Decide(st, now, lr, tr, mode, kind, noFire)
         local cfg = SC_WINDOW[kind]
         local rel = (lr - tr) % 360
         local p = st.prev
@@ -5287,6 +5289,7 @@ do
         -- guard: line harus benar2 bergerak (bukan sisa nilai lama) dan kecepatan sudah ada
         if st.fired or not st.w or (st.n or 0) < 3 or (st.moved or 0) < 6 then return false end
 
+        if noFire then return false end
         local wa = math.abs(st.w)
         local s = st.w > 0 and 1 or -1
         local fdt = st.dt or (1 / 60)
@@ -5375,11 +5378,20 @@ do
 
         st.frames = (st.frames or 0) + 1
         local dec
-        if mode == "Instant" and SC_INSTANT_PIN and st.pinMode ~= "natural" then
+        if mode == "Instant" and SC_INSTANT_PIN and pinFails < 2 then
             -- Instant (kayak video): begitu Goal stabil, line dipindah ke tengah blok putih & ditahan, lalu klik.
             -- Diverifikasi: nilai Line.Rotation yang dilihat di awal frame (Stepped, ~saat input diproses) harus = posisi putih.
             -- Kalau game menimpa lagi (pin tidak nempel) -> otomatis pindah ke mode natural (klik di frame pertama masuk putih).
             if st.frames < 3 then return end
+            if not st.pin then
+                -- fase 1: biarkan jarum muter natural dulu (cuma dilacak), baru teleport ke putih
+                local r = SC_Decide(st, now, lr, tr, mode, kind, true)
+                if r == "reset" then
+                    st = { kind = kind, goalRot = tr, fired = false, tries = 0, jit = 0 }
+                    return
+                end
+                if (st.moved or 0) < SC_INSTANT_SPIN then return end
+            end
             local want = tr + (cfg.lo + cfg.hi) / 2
             if not st.pin then
                 st.pin = { line = line, want = want }
@@ -5393,11 +5405,13 @@ do
                 if seen ~= nil then
                     st.pinChecks = (st.pinChecks or 0) + 1
                     if math.abs(sdelta(seen % 360, want % 360)) < 2 then
+                        pinFails = 0
                         st.pinMode = "pin"
                     elseif st.pinChecks >= 3 then
                         st.pinMode = "natural"
                         st.pin = nil
-                        SC_Dbg("pin ditimpa game -> instant natural")
+                        pinFails += 1
+                        SC_Dbg("pin ditimpa game (" .. pinFails .. "/2) -> instant natural")
                     end
                 end
             end
@@ -5473,6 +5487,7 @@ do
     end)
     NexXhubState.CreateDropdown(AutomationSection, "Skillcheck Method", { "Legit", "Instant" }, "Legit", function(v)
         SC.Mode = modeOf(v)
+        pinFails = 0
         resetState()
     end)
     CreateToggle(AutomationSection, "Legit on KS", false, function(v)
@@ -10061,7 +10076,9 @@ xpcall(function()
     }
     -- Jangan sentuh objek gameplay.
     local EXCLUDE = { "generator", "pallet", "hook", "gate", "window", "vault", "exit", "chest", "locker", "door",
-        "rock", "stone", "boulder", "crate", "barrel", "box", "brick", "wall", "fence" }
+        "rock", "stone", "boulder", "crate", "barrel", "box", "brick", "wall", "fence",
+        "house", "home", "building", "cabin", "hut", "shed", "barn", "roof", "floor", "stair", "pillar", "column",
+        "porch", "garage", "tower", "rumah", "gedung", "pagar", "tent" }
 
     local function matches(name, list)
         local n = string.lower(name)
@@ -10083,15 +10100,18 @@ xpcall(function()
             res = true
         else
             local okSize, ext = pcall(function() return m:GetExtentsSize() end)
-            if okSize and ext.Magnitude < 150 then
+            if okSize and ext.Magnitude < 80 then
+                -- dianggap pohon HANYA kalau mayoritas anaknya daun/batang (>= 1/3). Rumah/map yang kebetulan punya 1 anak
+                -- bernama "Plant"/"Grass"/dll dulu ikut ke-hide -> rumah & objek hilang.
                 local kids = m:GetChildren()
-                for i = 1, math.min(#kids, 80) do
+                local total, hit = math.min(#kids, 80), 0
+                for i = 1, total do
                     local kid = kids[i]
                     if matches(kid.Name, PATTERNS) or (kid:IsA("BasePart") and kid.Material == Enum.Material.LeafyGrass) then
-                        res = true
-                        break
+                        hit += 1
                     end
                 end
+                if hit >= 1 and hit * 3 >= total then res = true end
             end
         end
         modelCache[m] = res and true or (os.clock() + 3)
@@ -10126,6 +10146,7 @@ xpcall(function()
         end
         if inst:IsA("BasePart") then
             if not (isFoliage(inst) or inst.Material == Enum.Material.LeafyGrass) then return end
+            if inst.Size.Magnitude > 120 then return end  -- bagian bangunan/lantai besar jangan disembunyikan
             TG.Saved[inst] = { kind = "part", t = inst.Transparency, cs = inst.CastShadow }
             inst.Transparency = 1
             inst.CastShadow = false
@@ -10455,8 +10476,6 @@ do
             if instance:IsA("MeshPart") then
                 potatoSaveAndSet(instance, "TextureID", "")
             end
-        elseif instance:IsA("Decal") or instance:IsA("Texture") then
-            potatoSaveAndSet(instance, "Transparency", 1)
         elseif instance:IsA("SpecialMesh") then
             potatoSaveAndSet(instance, "TextureId", "")
         elseif instance:IsA("SurfaceAppearance") then
@@ -10832,10 +10851,14 @@ do
     }
     local TRUNK_WORDS = { "trunk", "stem", "bark", "log" }
 
+    -- cocokkan KATA UTUH (CamelCase dipecah): "TreeLeaves" -> "tree leaves". Dulu substring: "climb" kena "limb", "Shootout" kena "shoot", dst
+    -- -> rumah/objek ikut transparan + CanCollide off.
     local function hasWord(str, list)
-        local s = string.lower(tostring(str or ""))
+        local s = tostring(str or "")
+        s = s:gsub("(%l)(%u)", "%1 %2")
+        s = " " .. string.lower(s):gsub("[^%a]+", " ") .. " "
         for i = 1, #list do
-            if string.find(s, list[i], 1, true) then return true end
+            if string.find(s, " " .. list[i] .. " ", 1, true) then return true end
         end
         return false
     end
@@ -10844,8 +10867,10 @@ do
         local pName = inst.Parent and inst.Parent.Name or ""
         local gpName = (inst.Parent and inst.Parent.Parent) and inst.Parent.Parent.Name or ""
         if hasWord(inst.Name, TRUNK_WORDS) or hasWord(pName, TRUNK_WORDS) then return false end
-        if inst:IsA("BasePart") and (inst.Material == Enum.Material.Grass or inst.Material == Enum.Material.LeafyGrass) then
-            return true
+        if inst:IsA("BasePart") then
+            if inst.Material == Enum.Material.LeafyGrass then return true end
+            -- Grass biasa yang bisa diinjak = lantai/halaman, jangan dihilangkan (pemain bisa jatuh)
+            if inst.Material == Enum.Material.Grass and not inst.CanCollide then return true end
         end
         return hasWord(inst.Name, FOLIAGE_WORDS) or hasWord(pName, FOLIAGE_WORDS) or hasWord(gpName, FOLIAGE_WORDS)
     end
@@ -10930,7 +10955,7 @@ do
             }
             pcall(function()
                 obj.CastShadow = false
-                if isFoliage(obj) then
+                if isFoliage(obj) and obj.Size.Magnitude <= 120 then
                     obj.Transparency = 1
                     obj.CanCollide = false
                     obj.CanQuery = false
