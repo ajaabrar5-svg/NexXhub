@@ -5118,52 +5118,67 @@ do
     local getconn = getconnections or get_signal_cons
 
     -- Jalur utama: panggil langsung handler game yang nyantol di tombol (Activated / MouseButton1Down / dst).
-    -- VIM:SendTouchEvent selalu "sukses" di pcall walau nggak nyampe ke game di banyak executor mobile -> dulu kelihatan klik tapi nggak kepencet.
+    -- PENTING: selalu berpasangan Begin -> Click -> End. Versi sebelumnya cuma Begin (tanpa End) -> tombol/aksi game nyangkut
+    -- "masih ditekan" -> tombol unhook nggak mau jalan setelah skill check.
     local function SC_FireSignals(b)
         if not getconn then return 0 end
         local n = 0
         local p, sz = b.AbsolutePosition, b.AbsoluteSize
         local cx, cy = p.X + sz.X / 2, p.Y + sz.Y / 2
-        local fake = {
-            UserInputType = Enum.UserInputType.Touch, UserInputState = Enum.UserInputState.Begin,
-            KeyCode = Enum.KeyCode.Unknown, Position = Vector3.new(cx, cy, 0), Delta = Vector3.zero,
-        }
-        local node, depth = b, 0
+        local function mkInput(state)
+            return {
+                UserInputType = Enum.UserInputType.Touch, UserInputState = state,
+                KeyCode = Enum.KeyCode.Unknown, Position = Vector3.new(cx, cy, 0), Delta = Vector3.zero,
+            }
+        end
+        local nodes, node, depth = {}, b, 0
         while node and node:IsA("GuiObject") and node.Name ~= "Controls" and depth < 3 do
-            for _, name in ipairs({ "Activated", "MouseButton1Down", "MouseButton1Click", "TouchTap", "InputBegan" }) do
-                if name ~= "InputBegan" or depth <= 1 then
-                    local ok, conns = pcall(function() return getconn(node[name]) end)
+            nodes[#nodes + 1] = { node = node, depth = depth }
+            node = node.Parent
+            depth += 1
+        end
+        local function fire(name, maxDepth, call)
+            for _, e in ipairs(nodes) do
+                if e.depth <= maxDepth then
+                    local ok, conns = pcall(function() return getconn(e.node[name]) end)
                     if ok and type(conns) == "table" then
                         for _, c in ipairs(conns) do
-                            local okF = pcall(function()
-                                if name == "Activated" then c:Fire(fake, 1)
-                                elseif name == "MouseButton1Down" then c:Fire(cx, cy)
-                                elseif name == "TouchTap" then c:Fire({ Vector2.new(cx, cy) })
-                                elseif name == "InputBegan" then c:Fire(fake, false)
-                                else c:Fire() end
-                            end)
-                            if okF then n += 1 end
+                            if pcall(call, c) then n += 1 end
                         end
                     end
                 end
             end
-            node = node.Parent
-            depth += 1
         end
+        local down, up = mkInput(Enum.UserInputState.Begin), mkInput(Enum.UserInputState.End)
+        -- 1) tekan
+        fire("MouseButton1Down", 2, function(c) c:Fire(cx, cy) end)
+        fire("InputBegan", 1, function(c) c:Fire(down, false) end)
+        -- 2) klik
+        fire("Activated", 2, function(c) c:Fire(down, 1) end)
+        fire("MouseButton1Click", 2, function(c) c:Fire() end)
+        fire("TouchTap", 2, function(c) c:Fire({ Vector2.new(cx, cy) }) end)
+        -- 3) lepas (wajib, biar state tombol game bersih)
+        fire("MouseButton1Up", 2, function(c) c:Fire(cx, cy) end)
+        fire("InputEnded", 1, function(c) c:Fire(up, false) end)
         return n
     end
-    -- Space palsu langsung ke handler UserInputService.InputBegan (PC / fallback)
+    -- Space palsu langsung ke handler UserInputService (PC / fallback): Begin lalu End
     local function SC_FakeSpace()
         if not getconn then return 0 end
         local n = 0
-        local fake = {
-            UserInputType = Enum.UserInputType.Keyboard, UserInputState = Enum.UserInputState.Begin,
-            KeyCode = Enum.KeyCode.Space, Position = Vector3.zero, Delta = Vector3.zero,
-        }
-        local ok, conns = pcall(getconn, UIS.InputBegan)
-        if ok and type(conns) == "table" then
-            for _, c in ipairs(conns) do
-                if pcall(function() c:Fire(fake, false) end) then n += 1 end
+        local function mk(state)
+            return {
+                UserInputType = Enum.UserInputType.Keyboard, UserInputState = state,
+                KeyCode = Enum.KeyCode.Space, Position = Vector3.zero, Delta = Vector3.zero,
+            }
+        end
+        for _, step in ipairs({ { UIS.InputBegan, Enum.UserInputState.Begin }, { UIS.InputEnded, Enum.UserInputState.End } }) do
+            local ok, conns = pcall(getconn, step[1])
+            if ok and type(conns) == "table" then
+                local inp = mk(step[2])
+                for _, c in ipairs(conns) do
+                    if pcall(function() c:Fire(inp, false) end) then n += 1 end
+                end
             end
         end
         return n
@@ -5275,15 +5290,12 @@ do
         local wa = math.abs(st.w)
         local s = st.w > 0 and 1 or -1
         local fdt = st.dt or (1 / 60)
-        local aim
-        if mode == "Instant" then
-            aim = cfg.aimI + math.min(wa * fdt * 0.5, 3)           -- tepi awal zona + kompensasi 1/2 langkah frame
-        else
-            aim = cfg.aimL + st.jit                                -- tengah zona + jitter kecil
-        end
-        aim = math.min(math.max(aim, cfg.lo + 1.5), cfg.hi - 1.5)
+        -- Telat masih aman (busur "good"), kecepatan = FATAL (di luar zona = meledak). Jadi bidik "frame pertama di dalam blok putih":
+        -- Legit = tepat setelah tepi masuk (landing 105..~112, tetap di putih), Instant = tepi paling awal.
+        -- Klik lewat handler langsung itu sinkron (0 frame delay) -> lead = 0. Kalau cuma ada touch/VIM, baru pakai lead 1 frame.
+        local aim = (mode == "Instant") and (cfg.lo + 0.5) or (cfg.lo + 1.5)
         local dist = ((aim - rel) * s) % 360                        -- derajat tersisa sampai titik bidik
-        local travel = wa * (fdt + SC_LEAD)                         -- ~1 frame + latensi input
+        local travel = (getconn and 0) or (wa * (fdt + SC_LEAD))
         local late = (s > 0) and (cfg.lo + cfg.arc - aim) or 4     -- sudah lewat bidik tapi masih di busur = tetap kena
         return dist <= travel or dist >= 360 - late
     end
@@ -5304,6 +5316,11 @@ do
     pcall(function() RS:UnbindFromRenderStep("Nexx_SCPin") end)
     pcall(function() RS:BindToRenderStep("Nexx_SCPin", Enum.RenderPriority.Last.Value, SC_PinTick) end)
     setConn("Nexx_SCPinHB", RS.Heartbeat:Connect(SC_PinTick))
+    -- Stepped jalan tepat setelah input diproses: catat nilai Line.Rotation yang "dilihat" game saat klik
+    setConn("Nexx_SCPinSeen", RS.Stepped:Connect(function()
+        local pn = st.pin
+        if pn and pn.line and pn.line.Parent then pn.seen = pn.line.Rotation end
+    end))
 
     local function SC_ClickAlt()
         -- jalur cadangan kalau klik pertama nggak ke-register: klik mouse di tombol + Space
@@ -5358,14 +5375,39 @@ do
 
         st.frames = (st.frames or 0) + 1
         local dec
-        if mode == "Instant" and SC_INSTANT_PIN then
-            -- Instant (kayak video): begitu Goal stabil (bukan sisa skill check lama) line dipindah ke tengah blok putih,
-            -- ditahan di situ tiap frame, lalu klik. Tidak nunggu line muter.
+        if mode == "Instant" and SC_INSTANT_PIN and st.pinMode ~= "natural" then
+            -- Instant (kayak video): begitu Goal stabil, line dipindah ke tengah blok putih & ditahan, lalu klik.
+            -- Diverifikasi: nilai Line.Rotation yang dilihat di awal frame (Stepped, ~saat input diproses) harus = posisi putih.
+            -- Kalau game menimpa lagi (pin tidak nempel) -> otomatis pindah ke mode natural (klik di frame pertama masuk putih).
             if st.frames < 3 then return end
-            st.pin = { line = line, want = tr + (cfg.lo + cfg.hi) / 2 }
+            local want = tr + (cfg.lo + cfg.hi) / 2
+            if not st.pin then
+                st.pin = { line = line, want = want }
+            else
+                st.pin.want = want
+            end
             SC_ApplyPin(st.pin)
             st.rel = (cfg.lo + cfg.hi) / 2
-            dec = (not st.fired) and st.frames >= 4
+            if not st.pinMode then
+                local seen = st.pin.seen
+                if seen ~= nil then
+                    st.pinChecks = (st.pinChecks or 0) + 1
+                    if math.abs(sdelta(seen % 360, want % 360)) < 2 then
+                        st.pinMode = "pin"
+                    elseif st.pinChecks >= 3 then
+                        st.pinMode = "natural"
+                        st.pin = nil
+                        SC_Dbg("pin ditimpa game -> instant natural")
+                    end
+                end
+            end
+            if st.pinMode == "pin" then
+                dec = not st.fired
+            elseif st.pinMode == "natural" then
+                dec = SC_Decide(st, now, lr, tr, mode, kind)
+            else
+                return
+            end
         else
             st.pin = nil
             dec = SC_Decide(st, now, lr, tr, mode, kind)
