@@ -5037,7 +5037,7 @@ do
     local SC_LEAD = 0.012     -- detik, latensi input di luar 1 frame. Klik kecepatan: naikkan jika kena terlalu awal, turunkan jika telat
     local SC_KS_RANGE = 70    -- studs: killer sedekat ini = "KS" -> paksa Legit
     local SC_INSTANT_PIN = true  -- Instant: line langsung ditaruh di blok putih lalu klik (kayak video). false = Instant cuma klik secepat line masuk zona
-    local SC_DEBUG = false    -- true = warn() tiap klik (rel/speed/mode) buat debug
+    local SC_DEBUG = true   -- notif kecil tiap deteksi/klik (matikan kalau sudah beres)    -- true = warn() tiap klik (rel/speed/mode) buat debug
     -- Semua sudut RELATIF ke Goal.Rotation, searah jarum jam (line di video muter CW ~290 deg/s).
     -- lo..hi = blok putih "perfect" (~10 deg, terukur dari video). arc = panjang busur "good" setelah lo (~44 deg di video,
     -- dipakai margin 40). Klik telat tapi masih di busur = tetap sukses, jadi frame kelewat di FPS rendah nggak bikin meledak.
@@ -5112,14 +5112,80 @@ do
         end
         return began
     end
+    local function SC_Dbg(msg)
+        if SC_DEBUG then pcall(NexXhub_Notify, "SkillCheck", msg, 1.2) end
+    end
+    local getconn = getconnections or get_signal_cons
+
+    -- Jalur utama: panggil langsung handler game yang nyantol di tombol (Activated / MouseButton1Down / dst).
+    -- VIM:SendTouchEvent selalu "sukses" di pcall walau nggak nyampe ke game di banyak executor mobile -> dulu kelihatan klik tapi nggak kepencet.
+    local function SC_FireSignals(b)
+        if not getconn then return 0 end
+        local n = 0
+        local p, sz = b.AbsolutePosition, b.AbsoluteSize
+        local cx, cy = p.X + sz.X / 2, p.Y + sz.Y / 2
+        local fake = {
+            UserInputType = Enum.UserInputType.Touch, UserInputState = Enum.UserInputState.Begin,
+            KeyCode = Enum.KeyCode.Unknown, Position = Vector3.new(cx, cy, 0), Delta = Vector3.zero,
+        }
+        local node, depth = b, 0
+        while node and node:IsA("GuiObject") and node.Name ~= "Controls" and depth < 3 do
+            for _, name in ipairs({ "Activated", "MouseButton1Down", "MouseButton1Click", "TouchTap", "InputBegan" }) do
+                if name ~= "InputBegan" or depth <= 1 then
+                    local ok, conns = pcall(function() return getconn(node[name]) end)
+                    if ok and type(conns) == "table" then
+                        for _, c in ipairs(conns) do
+                            local okF = pcall(function()
+                                if name == "Activated" then c:Fire(fake, 1)
+                                elseif name == "MouseButton1Down" then c:Fire(cx, cy)
+                                elseif name == "TouchTap" then c:Fire({ Vector2.new(cx, cy) })
+                                elseif name == "InputBegan" then c:Fire(fake, false)
+                                else c:Fire() end
+                            end)
+                            if okF then n += 1 end
+                        end
+                    end
+                end
+            end
+            node = node.Parent
+            depth += 1
+        end
+        return n
+    end
+    -- Space palsu langsung ke handler UserInputService.InputBegan (PC / fallback)
+    local function SC_FakeSpace()
+        if not getconn then return 0 end
+        local n = 0
+        local fake = {
+            UserInputType = Enum.UserInputType.Keyboard, UserInputState = Enum.UserInputState.Begin,
+            KeyCode = Enum.KeyCode.Space, Position = Vector3.zero, Delta = Vector3.zero,
+        }
+        local ok, conns = pcall(getconn, UIS.InputBegan)
+        if ok and type(conns) == "table" then
+            for _, c in ipairs(conns) do
+                if pcall(function() c:Fire(fake, false) end) then n += 1 end
+            end
+        end
+        return n
+    end
     local function SC_Click()
-        local ok = false
-        if UIS.TouchEnabled then ok = SC_TouchButton() end
-        if not ok then ok = SC_PressSpace() end  -- fallback: dulu mobile tanpa tombol = tidak klik sama sekali
+        local info = {}
+        local b = SC_FindButton()
+        local nSig = b and SC_FireSignals(b) or 0
+        if nSig > 0 then info[#info + 1] = "sig" .. nSig end
+        local ok = nSig > 0
+        if UIS.TouchEnabled then
+            if SC_TouchButton() then ok = true; info[#info + 1] = "touch" end
+        end
+        if nSig == 0 then
+            local nSp = SC_FakeSpace()
+            if nSp > 0 then ok = true; info[#info + 1] = "fspace" .. nSp end
+            if SC_PressSpace() then ok = true; info[#info + 1] = "space" end
+        end
         pcall(function()
             if NexXhubState.ReleaseSyntheticInputs then NexXhubState.ReleaseSyntheticInputs() end
         end)
-        return ok
+        return ok, table.concat(info, "+")
     end
 
     -- ===== GUI (cache) =====
@@ -5243,6 +5309,7 @@ do
         -- jalur cadangan kalau klik pertama nggak ke-register: klik mouse di tombol + Space
         local b = SC_FindButton()
         if b then
+            pcall(SC_FireSignals, b)
             local p, sz = b.AbsolutePosition, b.AbsoluteSize
             local screenGui = b:FindFirstAncestorOfClass("ScreenGui")
             local inset = (screenGui and screenGui.IgnoreGuiInset) and Vector2.zero or GuiService:GetGuiInset()
@@ -5251,6 +5318,7 @@ do
             task.wait(0.02)
             pcall(function() VIM:SendMouseButtonEvent(cx, cy, 0, false, game, 0) end)
         end
+        pcall(SC_FakeSpace)
         SC_PressSpace()
     end
 
@@ -5285,6 +5353,7 @@ do
         if st.kind ~= kind or st.goalRot == nil or math.abs(sdelta(st.goalRot, tr)) > 1.5 then
             st = { kind = kind, goalRot = tr, fired = false, tries = 0, jit = 0 }
             if UIS.TouchEnabled then pcall(SC_FindButton) end -- pre-resolve tombol di luar jalur klik
+            SC_Dbg(("%s %s terdeteksi"):format(kind, mode))
         end
 
         st.frames = (st.frames or 0) + 1
@@ -5313,7 +5382,8 @@ do
                 warn(("[NexXhub] SC %s/%s rel=%.1f w=%.0f"):format(kind, mode, mine.rel or -1, mine.w or 0))
             end
             task.spawn(function()
-                local okCall, ok = pcall(SC_Click)
+                local okCall, ok, how = pcall(SC_Click)
+                SC_Dbg(("klik %s rel=%.0f -> %s"):format(mode, mine.rel or -1, (okCall and ok) and (how ~= "" and how or "ok") or "GAGAL"))
                 if not (okCall and ok) then
                     mine.tries += 1
                     mine.fired = mine.tries >= 3
