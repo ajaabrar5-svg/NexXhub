@@ -3093,7 +3093,7 @@ end
 local PLACE = {}
 local function addPlace(t) for k, v in pairs(t) do PLACE[k] = v end end
 
-addPlace(P("Main", "MOVEMENT", { "MOONWALK", "INVISIBLE" }))
+addPlace(P("Main", "MOVEMENT", { "MOONWALK" }))
 addPlace(P("Main", "CAMERA SETTINGS", { "FIELD OF VIEW", "CAMERA STRETCH", "CAMERA STIFFNESS" }))
 addPlace(P("Main", "WEATHER & SKY", { "WEATHER & SKY", "DBD SKY" }))
 addPlace(P("Main", "SKIP CUTSCENE", { "SKIP CUTSCENE" }))
@@ -3105,6 +3105,7 @@ addPlace(P("Main", "CONTRAST", { "CONTRAST" }))
 addPlace(P("Main", "TREE & GRASS", { "TREE & GRASS" }))
 addPlace(P("Main", "EMOTE WHEEL", { "EMOTE WHEEL" }))
 
+addPlace(P("Survivor", "INVISIBLE", { "INVISIBLE" }))
 addPlace(P("Survivor", "AUTO PARRY", { "AUTO PARRY", "PARRY RADIUS", "FACE SENSITIVITY", "ESP RANGE" }))
 addPlace(P("Survivor", "TWIST OF FATE", { "TWIST OF FATE" }))
 addPlace(P("Survivor", "SURVIVAL", { "GOD MODE", "ANTI FALL DAMAGE", "AUTO DODGE CROUCH", "AUTO DODGE SPEAR" }))
@@ -7951,9 +7952,11 @@ xpcall(function()
 end, function(e) logQuiet("[NexXhub] moonwalk error: " .. tostring(e)) end)
 
 xpcall(function()
-    local InvisibleSection = CreateSection("Main", "INVISIBLE", false)
+    local InvisibleSection = CreateSection("Survivor", "INVISIBLE", false)
 
-    local INV = { WalkOn = false, PlainOn = false, FloatWalk = nil, FloatPlain = nil }
+    local GC = { On = false, Depth = 15, SurfaceY = nil, Float = nil }
+    local origCollide = setmetatable({}, { __mode = "k" })
+    local origQuery = setmetatable({}, { __mode = "k" })
     local origTransparency = setmetatable({}, { __mode = "k" })
     local ghostHighlight = nil
 
@@ -7961,25 +7964,9 @@ xpcall(function()
         local list = {}
         if not char then return list end
         for _, d in ipairs(char:GetDescendants()) do
-            if d:IsA("BasePart") or d:IsA("Decal") or d:IsA("Texture") then
-                list[#list + 1] = d
-            end
+            if d:IsA("BasePart") then list[#list + 1] = d end
         end
         return list
-    end
-
-    local function applyTransparency(char, on)
-        local parts = collectParts(char)
-        for _, p in ipairs(parts) do
-            if on then
-                if origTransparency[p] == nil then origTransparency[p] = p.Transparency end
-                pcall(function() p.Transparency = 1 end)
-            else
-                local orig = origTransparency[p]
-                if orig ~= nil then pcall(function() p.Transparency = orig end) end
-                origTransparency[p] = nil
-            end
-        end
     end
 
     local function setGhostOutline(char, on)
@@ -7997,75 +7984,83 @@ xpcall(function()
         end
     end
 
-    local function refreshState()
-        local char = LocalPlayer.Character
-        if INV.WalkOn then
-            applyTransparency(char, true)
-            setGhostOutline(char, true)
-        elseif INV.PlainOn then
-            applyTransparency(char, true)
-            setGhostOutline(char, false)
-        else
-            applyTransparency(char, false)
-            setGhostOutline(char, false)
+    -- Nembus tanah: HumanoidRootPart didorong turun di bawah lantai (CanCollide/CanQuery
+    -- dimatikan supaya killer nggak bisa raycast/nge-hit), kamera lokal dikompensasi lewat
+    -- Humanoid.CameraOffset biar POV sendiri tetep kerasa normal pas jalan.
+    local function clipDown(char)
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        GC.SurfaceY = hrp.Position.Y
+        for _, p in ipairs(collectParts(char)) do
+            if origCollide[p] == nil then origCollide[p] = p.CanCollide end
+            if origQuery[p] == nil then origQuery[p] = p.CanQuery end
+            if origTransparency[p] == nil then origTransparency[p] = p.Transparency end
+            pcall(function() p.CanCollide = false end)
+            pcall(function() p.CanQuery = false end)
+            pcall(function() p.Transparency = 1 end)
         end
+        setGhostOutline(char, true)
+    end
+
+    local function popUp(char)
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if hrp and GC.SurfaceY then
+            local pos = hrp.Position
+            hrp.CFrame = CFrame.new(pos.X, GC.SurfaceY, pos.Z) * (hrp.CFrame - hrp.CFrame.Position)
+        end
+        for _, p in ipairs(collectParts(char)) do
+            local oc, oq, ot = origCollide[p], origQuery[p], origTransparency[p]
+            if oc ~= nil then pcall(function() p.CanCollide = oc end) end
+            if oq ~= nil then pcall(function() p.CanQuery = oq end) end
+            if ot ~= nil then pcall(function() p.Transparency = ot end) end
+            origCollide[p] = nil; origQuery[p] = nil; origTransparency[p] = nil
+        end
+        setGhostOutline(char, false)
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum then hum.CameraOffset = Vector3.new(0, 0, 0) end
+        GC.SurfaceY = nil
     end
 
     setConn("Nexx_InvisibleCharAdded", LocalPlayer.CharacterAdded:Connect(function(char)
         char:WaitForChild("HumanoidRootPart", 5)
         task.wait(0.15)
-        refreshState()
+        if GC.On then clipDown(char) end
     end))
 
     setConn("Nexx_InvisibleWatch", RunService.Heartbeat:Connect(function()
-        if not (INV.WalkOn or INV.PlainOn) then return end
+        if not GC.On or not GC.SurfaceY then return end
         local char = LocalPlayer.Character
-        if not char then return end
-        for _, p in ipairs(collectParts(char)) do
-            if p.Transparency ~= 1 then pcall(function() p.Transparency = 1 end) end
-        end
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not hrp or not hum then return end
+        local pos = hrp.Position
+        hrp.CFrame = CFrame.new(pos.X, GC.SurfaceY - GC.Depth, pos.Z) * (hrp.CFrame - hrp.CFrame.Position)
+        hum.CameraOffset = Vector3.new(0, GC.Depth, 0)
     end))
 
-    local function walkLabel() return INV.WalkOn and "INVISIBLE WALK ON" or "INVISIBLE WALK OFF" end
-    local function plainLabel() return INV.PlainOn and "INVISIBLE ON" or "INVISIBLE OFF" end
-
-    local function setInvisibleWalk(v)
-        INV.WalkOn = v
-        if v and INV.PlainOn then INV.PlainOn = false; if INV.FloatPlain then INV.FloatPlain.SetText(plainLabel()) end end
-        refreshState()
-        if INV.FloatWalk then INV.FloatWalk.SetText(walkLabel()) end
+    local function label() return GC.On and "INVISIBLE ON" or "INVISIBLE OFF" end
+    local function setInvisible(v)
+        GC.On = v
+        local char = LocalPlayer.Character
+        if v then clipDown(char) else popUp(char) end
+        if GC.Float then GC.Float.SetText(label()) end
     end
 
-    local function setInvisiblePlain(v)
-        INV.PlainOn = v
-        if v and INV.WalkOn then INV.WalkOn = false; if INV.FloatWalk then INV.FloatWalk.SetText(walkLabel()) end end
-        refreshState()
-        if INV.FloatPlain then INV.FloatPlain.SetText(plainLabel()) end
-    end
-
-    local function setFloatWalk(on)
-        if INV.FloatWalk then INV.FloatWalk.Destroy(); INV.FloatWalk = nil end
+    local function setFloat(on)
+        if GC.Float then GC.Float.Destroy(); GC.Float = nil end
         if on then
-            INV.FloatWalk = NexXhubState.MakeFloat("NexxInvisibleWalkButton", walkLabel(), UDim2.new(0.85, 0, 0.17, 0), function() setInvisibleWalk(not INV.WalkOn) end, false, nil, false)
-        end
-    end
-    local function setFloatPlain(on)
-        if INV.FloatPlain then INV.FloatPlain.Destroy(); INV.FloatPlain = nil end
-        if on then
-            INV.FloatPlain = NexXhubState.MakeFloat("NexxInvisiblePlainButton", plainLabel(), UDim2.new(0.85, 0, 0.24, 0), function() setInvisiblePlain(not INV.PlainOn) end, false, nil, false)
+            GC.Float = NexXhubState.MakeFloat("NexxInvisibleButton", label(), UDim2.new(0.85, 0, 0.17, 0), function() setInvisible(not GC.On) end, false, nil, false)
         end
     end
 
     setConn("Nexx_InvisibleKey", UserInputService.InputBegan:Connect(function(input, gp)
         if gp then return end
-        if input.KeyCode == Enum.KeyCode.J then setInvisibleWalk(not INV.WalkOn)
-        elseif input.KeyCode == Enum.KeyCode.K then setInvisiblePlain(not INV.PlainOn) end
+        if input.KeyCode == Enum.KeyCode.J then setInvisible(not GC.On) end
     end))
 
-    CreateToggle(InvisibleSection, "Invisible Walk", false, setInvisibleWalk)
-    CreateToggle(InvisibleSection, "Invisible", false, setInvisiblePlain)
-    CreateToggle(InvisibleSection, "Show Floating Button (Invisible Walk)", false, setFloatWalk)
-    CreateToggle(InvisibleSection, "Show Floating Button (Invisible)", false, setFloatPlain)
+    CreateToggle(InvisibleSection, "Invisible", false, setInvisible)
+    CreateSlider(InvisibleSection, "Depth", 5, 40, 15, "", function(v) GC.Depth = tonumber(v) or 15 end)
+    CreateToggle(InvisibleSection, "Show Floating Button", false, setFloat)
 end, function(e) logQuiet("[NexXhub] invisible error: " .. tostring(e)) end)
 
 xpcall(function()
