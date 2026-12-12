@@ -7954,7 +7954,13 @@ end, function(e) logQuiet("[NexXhub] moonwalk error: " .. tostring(e)) end)
 xpcall(function()
     local InvisibleSection = CreateSection("Survivor", "INVISIBLE", false)
 
-    local GC = { On = false, Depth = 15, LastGroundY = nil, Float = nil }
+    -- Versi simpel: badan TETEP di ketinggian jalan normal (nggak dibenemin ke tanah
+    -- lagi -> itu yang bikin void-fall kemarin). CanCollide/CanQuery/CanTouch dimatiin
+    -- biar killer nggak bisa dorong/raycast/Touched-hit lu. Ghost outline (Highlight)
+    -- dipasang biar badan sendiri tetep keliatan jelas gerak jalan normal, bukan
+    -- transparan (yang kemarin bikin botak). Posisi di-pin ke lantai tiap frame lewat
+    -- raycast supaya nggak numbus lantai jatoh ke void gara-gara CanCollide mati.
+    local GC = { On = false, Float = nil }
     local origCollide = setmetatable({}, { __mode = "k" })
     local origQuery = setmetatable({}, { __mode = "k" })
     local origTouch = setmetatable({}, { __mode = "k" })
@@ -7969,8 +7975,6 @@ xpcall(function()
         return list
     end
 
-    -- Raycast ke bawah dari (x, z) buat nemu ketinggian lantai asli saat itu juga,
-    -- bukan angka statis -> aman walau jalan di permukaan yang naik/turun.
     local function findGroundY(char, x, z, fromY)
         local params = RaycastParams.new()
         params.FilterType = Enum.RaycastFilterType.Exclude
@@ -7987,77 +7991,72 @@ xpcall(function()
             h.Name = "NexxInvisibleGhost"
             h.Adornee = char
             h.Parent = char
-            h.FillTransparency = 1
+            h.FillTransparency = 0.75
             h.OutlineTransparency = 0
             h.OutlineColor = Color3.fromRGB(255, 255, 255)
+            h.FillColor = Color3.fromRGB(255, 255, 255)
             h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
             ghostHighlight = h
         end
     end
 
-    -- Nembus tanah: CanCollide + CanQuery + CanTouch dimatikan di semua part (CanTouch
-    -- yang matiin event Touched -> ini yang bikin hitbox killer beneran nggak kena,
-    -- CanCollide doang nggak cukup). Badan TETEP terlihat normal (nggak disentuh
-    -- Transparency sama sekali, biar nggak botak/ilang aksesoris). Kamera lokal
-    -- dikompensasi lewat Humanoid.CameraOffset biar POV sendiri tetep normal.
-    local function clipDown(char)
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        if not hrp then return end
-        for _, p in ipairs(collectParts(char)) do
-            if origCollide[p] == nil then origCollide[p] = p.CanCollide end
-            if origQuery[p] == nil then origQuery[p] = p.CanQuery end
-            if origTouch[p] == nil then origTouch[p] = p.CanTouch end
-            pcall(function() p.CanCollide = false end)
-            pcall(function() p.CanQuery = false end)
-            pcall(function() p.CanTouch = false end)
-        end
-        setGhostOutline(char, true)
+    local function zeroVelocity(hrp)
+        pcall(function() hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0) end)
+        pcall(function() hrp.AssemblyAngularVelocity = Vector3.new(0, 0, 0) end)
     end
 
-    local function popUp(char)
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        if hrp then
-            local pos = hrp.Position
-            local groundY = findGroundY(char, pos.X, pos.Z, pos.Y + GC.Depth + 20) or GC.LastGroundY
-            if groundY then
-                hrp.CFrame = CFrame.new(pos.X, groundY + 3.5, pos.Z) * (hrp.CFrame - hrp.CFrame.Position)
+    local function applyNoHit(char, on)
+        for _, p in ipairs(collectParts(char)) do
+            if on then
+                if origCollide[p] == nil then origCollide[p] = p.CanCollide end
+                if origQuery[p] == nil then origQuery[p] = p.CanQuery end
+                if origTouch[p] == nil then origTouch[p] = p.CanTouch end
+                pcall(function() p.CanCollide = false end)
+                pcall(function() p.CanQuery = false end)
+                pcall(function() p.CanTouch = false end)
+            else
+                local oc, oq, ot = origCollide[p], origQuery[p], origTouch[p]
+                if oc ~= nil then pcall(function() p.CanCollide = oc end) end
+                if oq ~= nil then pcall(function() p.CanQuery = oq end) end
+                if ot ~= nil then pcall(function() p.CanTouch = ot end) end
+                origCollide[p] = nil; origQuery[p] = nil; origTouch[p] = nil
             end
         end
-        for _, p in ipairs(collectParts(char)) do
-            local oc, oq, ot = origCollide[p], origQuery[p], origTouch[p]
-            if oc ~= nil then pcall(function() p.CanCollide = oc end) end
-            if oq ~= nil then pcall(function() p.CanQuery = oq end) end
-            if ot ~= nil then pcall(function() p.CanTouch = ot end) end
-            origCollide[p] = nil; origQuery[p] = nil; origTouch[p] = nil
-        end
+    end
+
+    local function activate(char)
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        applyNoHit(char, true)
+        setGhostOutline(char, true)
+        zeroVelocity(hrp)
+    end
+
+    local function deactivate(char)
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if hrp then zeroVelocity(hrp) end
+        applyNoHit(char, false)
         setGhostOutline(char, false)
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if hum then hum.CameraOffset = Vector3.new(0, 0, 0) end
-        GC.LastGroundY = nil
     end
 
     setConn("Nexx_InvisibleCharAdded", LocalPlayer.CharacterAdded:Connect(function(char)
         char:WaitForChild("HumanoidRootPart", 5)
         task.wait(0.15)
-        GC.LastGroundY = nil
-        if GC.On then clipDown(char) end
+        if GC.On then activate(char) end
     end))
 
     setConn("Nexx_InvisibleWatch", RunService.Heartbeat:Connect(function()
         if not GC.On then return end
         local char = LocalPlayer.Character
         local hrp = char and char:FindFirstChild("HumanoidRootPart")
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if not hrp or not hum then return end
+        if not hrp then return end
+        zeroVelocity(hrp)
         local pos = hrp.Position
-        -- Ketinggian saat ini udah di bawah tanah, jadi raycast dimulai dari atas
-        -- posisi sekarang (pos.Y + Depth + buffer) supaya tetep kena lantai asli.
-        local groundY = findGroundY(char, pos.X, pos.Z, pos.Y + GC.Depth + 20)
-        if groundY then GC.LastGroundY = groundY end
-        local useY = GC.LastGroundY
-        if useY then
-            hrp.CFrame = CFrame.new(pos.X, useY - GC.Depth, pos.Z) * (hrp.CFrame - hrp.CFrame.Position)
-            hum.CameraOffset = Vector3.new(0, GC.Depth, 0)
+        local groundY = findGroundY(char, pos.X, pos.Z, pos.Y + 20)
+        if groundY and pos.Y < groundY + 2.5 then
+            -- Cuma dikoreksi kalau mulai numbus/jatoh di bawah lantai; kalau masih di
+            -- atas (lompat/animasi normal) nggak diapa-apain biar gerakan tetep halus.
+            hrp.CFrame = CFrame.new(pos.X, groundY + 3.2, pos.Z) * (hrp.CFrame - hrp.CFrame.Position)
         end
     end))
 
@@ -8065,7 +8064,7 @@ xpcall(function()
     local function setInvisible(v)
         GC.On = v
         local char = LocalPlayer.Character
-        if v then clipDown(char) else popUp(char) end
+        if v then activate(char) else deactivate(char) end
         if GC.Float then GC.Float.SetText(label()) end
     end
 
@@ -8082,7 +8081,6 @@ xpcall(function()
     end))
 
     CreateToggle(InvisibleSection, "Invisible", false, setInvisible)
-    CreateSlider(InvisibleSection, "Depth", 5, 40, 15, "", function(v) GC.Depth = tonumber(v) or 15 end)
     CreateToggle(InvisibleSection, "Show Floating Button", false, setFloat)
 end, function(e) logQuiet("[NexXhub] invisible error: " .. tostring(e)) end)
 
